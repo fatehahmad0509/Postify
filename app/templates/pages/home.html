@@ -1,0 +1,6 @@
+{% extends "base.html" %}{% from "macros.html" import csrf %}{% block title %}Postify{% endblock %}
+{% block content %}
+<div class="row"><h1>Feed</h1>
+<form method="post" action="/feed/refresh">{{ csrf(csrf_token) }}<button class="secondary" type="submit">Shuffle</button></form></div>
+<div id="feed">{% include "fragments/feed_items.html" %}</div>
+{% endblock %}

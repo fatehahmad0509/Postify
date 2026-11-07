@@ -1,0 +1,13 @@
+:root{--bg:#f7f7f9;--fg:#1c1c22;--muted:#6b6b78;--card:#fff;--line:#e2e2ea;--accent:#3b5bdb;--danger:#c92a2a}
+@media (prefers-color-scheme:dark){:root{--bg:#15161a;--fg:#ececf1;--muted:#9a9aa8;--card:#1e1f25;--line:#2c2d35;--accent:#8ea2ff;--danger:#ff8787}}
+*{box-sizing:border-box}body{margin:0;font:16px/1.5 system-ui,sans-serif;background:var(--bg);color:var(--fg)}
+header.nav{display:flex;gap:1rem;align-items:center;flex-wrap:wrap;padding:.75rem 1rem;background:var(--card);border-bottom:1px solid var(--line)}
+header.nav a{color:var(--fg);text-decoration:none}header.nav .brand{font-weight:700;color:var(--accent)}header.nav form{display:inline;margin:0}
+main{max-width:720px;margin:1.5rem auto;padding:0 1rem}a{color:var(--accent)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:1rem;margin:0 0 1rem}
+.muted{color:var(--muted);font-size:.9rem}.error{color:var(--danger);font-size:.9rem;margin:.25rem 0}.notice{background:var(--card);border:1px solid var(--accent);padding:.6rem 1rem;border-radius:8px;margin-bottom:1rem}
+label{display:block;margin:.75rem 0 .25rem;font-weight:600}input[type=text],input[type=email],input[type=password],textarea,select{width:100%;padding:.55rem;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg);font:inherit}
+textarea{min-height:7rem}button,.btn{background:var(--accent);color:#fff;border:0;border-radius:6px;padding:.5rem .9rem;font:inherit;cursor:pointer;text-decoration:none;display:inline-block}
+button.link{background:none;color:var(--accent);padding:0}button.danger{background:var(--danger)}button.secondary{background:var(--line);color:var(--fg)}
+.body{white-space:pre-wrap;overflow-wrap:anywhere}.media img,.media video{max-width:100%;border-radius:8px;margin-top:.5rem}.avatar{width:48px;height:48px;border-radius:50%;object-fit:cover;vertical-align:middle}
+.row{display:flex;gap:.75rem;align-items:center;flex-wrap:wrap}.inline{display:inline}table{width:100%;border-collapse:collapse;font-size:.9rem}td,th{border-bottom:1px solid var(--line);padding:.4rem;text-align:left;overflow-wrap:anywhere}

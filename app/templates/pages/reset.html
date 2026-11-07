@@ -1,0 +1,5 @@
+{% extends "base.html" %}{% from "macros.html" import csrf, err %}{% block content %}<div class="card"><h1>Choose a new password</h1>
+<form method="post" action="/reset-password">{{ csrf(csrf_token) }}<input type="hidden" name="token" value="{{ token }}">
+<label for="password">New password</label><input id="password" type="password" name="password" required minlength="10" autocomplete="new-password">{{ err(errors,'password') }}
+<label for="password_confirm">Confirm</label><input id="password_confirm" type="password" name="password_confirm" required autocomplete="new-password">{{ err(errors,'password_confirm') }}
+<p><button type="submit">Update password</button></p></form></div>{% endblock %}

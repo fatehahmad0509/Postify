@@ -1,0 +1,3 @@
+{% from "macros.html" import post_card %}
+{% for p in posts %}{{ post_card(p, media.get(p.id, [])) }}{% else %}<p class="muted">No more posts.</p>{% endfor %}
+{% if next_after %}<p><a class="btn" rel="next" href="/feed?s={{ feed_id }}&amp;after={{ next_after }}">Load more</a></p>{% endif %}

@@ -1,0 +1,6 @@
+{% extends "base.html" %}{% from "macros.html" import post_card, avatar, csrf %}{% block title %}@{{ prof.username }} · Postify{% endblock %}
+{% block content %}<div class="card"><div class="row">{{ avatar(prof.avatar_key) }}<div><h1>{{ prof.display_name }}</h1><div class="muted">@{{ prof.username }} · joined {{ prof.joined_at|dt }}{% if prof.visibility != 'public' %} · {{ prof.visibility }} profile{% endif %}{% if prof.status != 'active' %} · suspended{% endif %}</div></div></div>
+{% if prof.bio %}<p class="body">{{ prof.bio }}</p>{% endif %}
+{% if is_owner %}<a class="btn" href="/settings">Edit profile</a>{% elif user and user.verified %}<a href="/report/user/{{ prof.username }}">Report account</a>{% endif %}</div>
+{% for p in posts %}{{ post_card(p, media.get(p.id, [])) }}{% else %}<p class="muted">No posts yet.</p>{% endfor %}
+<p>{% if page > 0 %}<a href="/u/{{ prof.username }}?page={{ page - 1 }}">Newer</a>{% endif %} {% if has_more %}<a href="/u/{{ prof.username }}?page={{ page + 1 }}">Older</a>{% endif %}</p>{% endblock %}

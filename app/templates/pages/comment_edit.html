@@ -1,0 +1,2 @@
+{% extends "base.html" %}{% from "macros.html" import csrf, err %}{% block content %}<div class="card"><h1>Edit comment</h1>
+<form method="post" action="/c/{{ c.public_id }}/edit">{{ csrf(csrf_token) }}<textarea name="body" maxlength="2000">{{ values.get('body','') }}</textarea>{{ err(errors,'body') }}<p><button type="submit">Save</button></p></form></div>{% endblock %}

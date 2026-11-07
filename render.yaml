@@ -1,0 +1,51 @@
+# Render Blueprint for Postify (free-tier friendly). Email goes through Brevo's HTTPS API because Render's free web
+# services block SMTP ports. Media is stored in PostgreSQL, so no disk is needed. Review plans/limits before applying
+# (free instances sleep when idle and have storage/retention limits; check Render's current free-tier docs).
+services:
+  - type: web
+    name: postify
+    runtime: python
+    plan: free               # upgrade to starter to avoid sleeping
+    buildCommand: pip install -r requirements.txt
+    startCommand: alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips='*'
+    healthCheckPath: /healthz
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.3
+      - key: ENVIRONMENT
+        value: production
+      - key: SECRET_KEY
+        generateValue: true
+      - key: BASE_URL
+        sync: false          # set to your https URL, e.g. https://postify.onrender.com (or your custom domain)
+      - key: DATABASE_URL
+        fromDatabase:
+          name: postify-db
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: postify-redis
+          property: connectionString
+      - key: EMAIL_BACKEND
+        value: brevo
+      - key: EMAIL_FROM_NAME
+        value: Postify
+      - key: EMAIL_FROM_ADDRESS
+        sync: false          # a sender address verified in Brevo
+      - key: BREVO_API_KEY
+        sync: false          # paste in the Render dashboard only
+      - key: STORAGE_BACKEND
+        value: database
+
+  - type: keyvalue
+    name: postify-redis
+    plan: free
+    ipAllowList: []          # internal connections only
+    maxmemoryPolicy: noeviction
+
+databases:
+  - name: postify-db
+    plan: free
+    databaseName: postify
+    user: postify

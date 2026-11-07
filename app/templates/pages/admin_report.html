@@ -1,0 +1,11 @@
+{% extends "base.html" %}{% from "macros.html" import csrf %}{% block content %}<h1>Report #{{ r.id }}</h1>
+<div class="card"><p>Type: <strong>{{ r.target_type }}</strong> · Category: <strong>{{ r.category }}</strong> · Status: <strong>{{ r.status }}</strong> · By {{ r.reporter_username }} · {{ r.created_at|dt }}</p>
+{% if r.explanation %}<p class="body">{{ r.explanation }}</p>{% endif %}<p class="muted">Reported content (snapshot):</p><p class="body">{{ r.target_excerpt }}</p>
+{% if r.post_public_id %}<p><a href="/p/{{ r.post_public_id }}">View post</a> ({{ r.post_status }})</p>
+<form method="post" action="/admin/posts/{{ r.post_public_id }}/remove">{{ csrf(csrf_token) }}<input type="hidden" name="report_id" value="{{ r.id }}"><input type="text" name="reason" placeholder="Reason" required maxlength="500"><button class="danger" type="submit">Remove post</button></form>{% endif %}
+{% if r.comment_public_id %}<p><a href="/p/{{ r.comment_post_public_id }}#c-{{ r.comment_public_id }}">View comment</a> ({{ r.comment_status }})</p>
+<form method="post" action="/admin/comments/{{ r.comment_public_id }}/remove">{{ csrf(csrf_token) }}<input type="text" name="reason" placeholder="Reason" required maxlength="500"><button class="danger" type="submit">Remove comment</button></form>{% endif %}
+{% if r.target_user_id %}<p><a href="/u/{{ r.target_username }}">View account</a> ({{ r.target_user_status }})</p>
+<form method="post" action="/admin/users/{{ r.target_user_id }}/suspend">{{ csrf(csrf_token) }}<input type="text" name="reason" placeholder="Reason" required maxlength="500"><button class="danger" type="submit">Suspend user</button></form>{% endif %}
+<h3>Update status</h3><form method="post" action="/admin/reports/{{ r.id }}/resolve">{{ csrf(csrf_token) }}<select name="status"><option>reviewing</option><option>actioned</option><option>dismissed</option></select>
+<input type="text" name="reason" placeholder="Note (optional)" maxlength="500"><button type="submit">Save</button></form></div>{% endblock %}

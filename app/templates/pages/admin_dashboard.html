@@ -1,0 +1,2 @@
+{% extends "base.html" %}{% block content %}<h1>Admin</h1><p><a href="/admin/users">Users</a> · <a href="/admin/reports">Reports</a> · <a href="/admin/audit">Audit log</a></p>
+<div class="card"><table>{% for k, v in stats.items() %}<tr><th>{{ k|replace('_',' ') }}</th><td>{{ v }}</td></tr>{% endfor %}</table></div>{% endblock %}

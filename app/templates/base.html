@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{% block title %}Postify{% endblock %}</title><link rel="stylesheet" href="/static/style.css"></head>
+<body>
+<header class="nav"><a class="brand" href="/">Postify</a>
+{% if user %}
+<a href="/posts/new">New post</a><a href="/u/{{ user.username }}">@{{ user.username }}</a><a href="/settings">Settings</a>
+{% if user.is_admin %}<a href="/admin">Admin</a>{% endif %}
+<form method="post" action="/logout"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="link" type="submit">Log out</button></form>
+{% else %}<a href="/login">Log in</a><a href="/register">Register</a>{% endif %}
+</header>
+<main>
+{% if notice %}<div class="notice">{{ notice }}</div>{% endif %}
+{% if user and not user.verified %}<div class="notice">Your email is not verified yet. Posting, commenting and liking are disabled until you verify.
+<form method="post" action="/resend-verification" class="inline"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="link" type="submit">Resend email</button></form></div>{% endif %}
+{% block content %}{% endblock %}
+</main></body></html>

@@ -1,0 +1,2 @@
+<form method="post" action="/{{ kind }}/{{ ident }}/{{ 'unlike' if liked else 'like' }}" class="inline">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="secondary" type="submit">{{ 'Unlike' if liked else 'Like' }} ({{ count }})</button></form>

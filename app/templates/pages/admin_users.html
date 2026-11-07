@@ -1,0 +1,6 @@
+{% extends "base.html" %}{% from "macros.html" import csrf %}{% block content %}<h1>Users</h1>
+<div class="card"><table><tr><th>ID</th><th>User</th><th>Email</th><th>Role</th><th>Status</th><th>Verified</th><th></th></tr>
+{% for u in rows %}<tr><td>{{ u.id }}</td><td><a href="/u/{{ u.username }}">{{ u.username }}</a></td><td>{{ u.email }}</td><td>{{ u.role }}</td><td>{{ u.status }}</td><td>{{ 'yes' if u.email_verified_at else 'no' }}</td>
+<td>{% if u.role != 'admin' %}{% if u.status == 'active' %}<form method="post" action="/admin/users/{{ u.id }}/suspend">{{ csrf(csrf_token) }}<input type="text" name="reason" placeholder="Reason" required maxlength="500"><button class="danger" type="submit">Suspend</button></form>
+{% else %}<form method="post" action="/admin/users/{{ u.id }}/restore">{{ csrf(csrf_token) }}<button type="submit">Restore</button></form>{% endif %}{% endif %}</td></tr>{% endfor %}</table></div>
+<p>{% if page > 0 %}<a href="/admin/users?page={{ page - 1 }}">Previous</a>{% endif %} {% if more %}<a href="/admin/users?page={{ page + 1 }}">Next</a>{% endif %}</p>{% endblock %}

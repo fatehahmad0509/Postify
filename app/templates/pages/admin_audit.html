@@ -1,0 +1,3 @@
+{% extends "base.html" %}{% block content %}<h1>Audit log</h1><div class="card"><table><tr><th>When</th><th>Admin</th><th>Action</th><th>Target</th><th>Details</th></tr>
+{% for a in rows %}<tr><td>{{ a.created_at|dt }}</td><td>{{ a.admin_username }}</td><td>{{ a.action }}</td><td>{{ a.target_type }} {{ a.target_id }}</td><td>{{ a.details }}</td></tr>{% endfor %}</table></div>
+<p>{% if page > 0 %}<a href="/admin/audit?page={{ page - 1 }}">Previous</a>{% endif %} {% if more %}<a href="/admin/audit?page={{ page + 1 }}">Next</a>{% endif %}</p>{% endblock %}

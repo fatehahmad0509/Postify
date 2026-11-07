@@ -1,0 +1,5 @@
+{% extends "base.html" %}{% block content %}<h1>Reports ({{ status_filter }})</h1>
+<p><a href="/admin/reports?status=open">open</a> · <a href="/admin/reports?status=reviewing">reviewing</a> · <a href="/admin/reports?status=actioned">actioned</a> · <a href="/admin/reports?status=dismissed">dismissed</a> · <a href="/admin/reports?status=all">all</a></p>
+<div class="card"><table><tr><th>ID</th><th>Type</th><th>Category</th><th>Reporter</th><th>Status</th><th>When</th></tr>
+{% for r in rows %}<tr><td><a href="/admin/reports/{{ r.id }}">#{{ r.id }}</a></td><td>{{ r.target_type }}</td><td>{{ r.category }}</td><td>{{ r.reporter_username }}</td><td>{{ r.status }}</td><td>{{ r.created_at|dt }}</td></tr>{% else %}<tr><td colspan="6" class="muted">No reports.</td></tr>{% endfor %}</table></div>
+<p>{% if page > 0 %}<a href="/admin/reports?status={{ status_filter }}&amp;page={{ page - 1 }}">Previous</a>{% endif %} {% if more %}<a href="/admin/reports?status={{ status_filter }}&amp;page={{ page + 1 }}">Next</a>{% endif %}</p>{% endblock %}

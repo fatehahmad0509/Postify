@@ -1,0 +1,10 @@
+{% macro csrf(token) %}<input type="hidden" name="csrf_token" value="{{ token }}">{% endmacro %}
+{% macro err(errors, name) %}{% if errors and errors.get(name) %}<div class="error">{{ errors[name] }}</div>{% endif %}{% endmacro %}
+{% macro media_list(items) %}{% if items %}<div class="media">{% for m in items %}{% if m.kind == 'image' %}<img src="/media/{{ m.storage_key }}" alt="attachment" loading="lazy">{% else %}<video src="/media/{{ m.storage_key }}" controls preload="metadata"></video>{% endif %}{% endfor %}</div>{% endif %}{% endmacro %}
+{% macro avatar(key) %}{% if key %}<img class="avatar" src="/media/{{ key }}" alt="">{% endif %}{% endmacro %}
+{% macro post_card(p, media) %}
+<article class="card" id="p-{{ p.public_id }}">
+<div class="row">{{ avatar(p.author_avatar_key) }}<div><a href="/u/{{ p.author_username }}"><strong>{{ p.author_display_name }}</strong></a> <span class="muted">@{{ p.author_username }} · {{ p.created_at|dt }}{% if p.visibility != 'public' %} · {{ p.visibility }}{% endif %}</span></div></div>
+<p class="body">{{ p.body }}</p>{{ media_list(media) }}
+<p class="muted"><a href="/p/{{ p.public_id }}">Open</a> · {{ p.like_count }} like{{ '' if p.like_count == 1 else 's' }}</p></article>
+{% endmacro %}

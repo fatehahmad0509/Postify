@@ -1,0 +1,2 @@
+{% extends "base.html" %}{% from "macros.html" import csrf %}{% block content %}<div class="card"><h1>Confirm your email</h1>
+<form method="post" action="/verify-email">{{ csrf(csrf_token) }}<input type="hidden" name="token" value="{{ token }}"><p><button type="submit">Confirm email address</button></p></form></div>{% endblock %}

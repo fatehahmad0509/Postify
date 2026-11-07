@@ -1,0 +1,6 @@
+{% extends "base.html" %}{% from "macros.html" import csrf %}{% block title %}Log in · Postify{% endblock %}
+{% block content %}<div class="card"><h1>Log in</h1>{% if error %}<div class="error">{{ error }}</div>{% endif %}
+<form method="post" action="/login">{{ csrf(csrf_token) }}<input type="hidden" name="next" value="{{ next }}">
+<label for="identifier">Username or email</label><input id="identifier" type="text" name="identifier" value="{{ values.get('identifier','') }}" required autocomplete="username">
+<label for="password">Password</label><input id="password" type="password" name="password" required autocomplete="current-password">
+<p><button type="submit">Log in</button> <a href="/forgot-password">Forgot password?</a></p></form></div>{% endblock %}
