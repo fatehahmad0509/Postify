@@ -160,3 +160,37 @@ async def test_create_admin_script(db, rds, tmp, anon):
     assert "admin-password-123" not in r.stdout + r.stderr
     assert (await anon.post("/login", {"identifier": "boss", "password": "admin-password-123"})).status_code == 303
     assert (await anon.get("/admin")).status_code == 200
+
+
+def _preflight(env_extra, tmp_path):
+    env = {k: v for k, v in os.environ.items() if k not in ("DATABASE_URL", "REDIS_URL", "SECRET_KEY", "ENVIRONMENT", "BASE_URL")}
+    env.update(env_extra)
+    env["PYTHONPATH"] = str(ROOT)
+    return subprocess.run([sys.executable, "-m", "scripts.preflight"], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=90)
+
+
+def test_preflight_reports_missing_variables_without_leaking_secrets(tmp_path):
+    secret = "S3CR3T-" + "x" * 40
+    r = _preflight({"ENVIRONMENT": "production", "BASE_URL": "https://x.example", "SECRET_KEY": secret, "DATABASE_URL": TEST_DB, "REDIS_URL": "",
+                    "EMAIL_BACKEND": "brevo", "BREVO_API_KEY": "xkeysib-LEAKCHECK", "EMAIL_FROM_ADDRESS": "a@example.com"}, tmp_path)
+    out = r.stdout + r.stderr
+    assert r.returncode == 1 and "CANNOT START" in out and "REDIS_URL is missing" in out
+    assert secret not in out and "xkeysib-LEAKCHECK" not in out
+
+
+def test_preflight_flags_invalid_settings_and_unreachable_services(tmp_path):
+    r = _preflight({"ENVIRONMENT": "production", "BASE_URL": "http://insecure.example", "SECRET_KEY": "short", "DATABASE_URL": TEST_DB,
+                    "REDIS_URL": "redis://localhost:6399/0", "EMAIL_BACKEND": "null"}, tmp_path)
+    out = r.stdout + r.stderr
+    assert r.returncode == 1 and "SECRET_KEY" in out
+    r = _preflight({"ENVIRONMENT": "development", "BASE_URL": "http://localhost:8000", "SECRET_KEY": "k" * 40,
+                    "DATABASE_URL": "postgresql://nobody:pw@127.0.0.1:1/db", "REDIS_URL": TEST_REDIS, "EMAIL_BACKEND": "null"}, tmp_path)
+    out = r.stdout + r.stderr
+    assert r.returncode == 1 and "database connection failed" in out and "pw@" not in out
+
+
+def test_preflight_passes_with_good_configuration(tmp_path):
+    r = _preflight({"ENVIRONMENT": "development", "BASE_URL": "http://localhost:8000", "SECRET_KEY": "k" * 40, "DATABASE_URL": TEST_DB,
+                    "REDIS_URL": TEST_REDIS, "EMAIL_BACKEND": "null"}, tmp_path)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "database: connected" in r.stdout and "redis: connected" in r.stdout and "all checks passed" in r.stdout
