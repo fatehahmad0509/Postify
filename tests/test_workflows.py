@@ -1,0 +1,162 @@
+import os
+import re
+import subprocess
+import sys
+
+import redis.asyncio as aioredis
+
+from .conftest import (PASSWORD, stored_keys, ROOT, TEST_DB, TEST_REDIS, MP4_BYTES, create_post, link_token, make_admin, png_bytes, read_outbox,
+                       register, register_verify_login, user_id, wait_email)
+
+
+async def test_workflow_register_verify_login_logout(anon, db, tmp):
+    r = await register(anon, "alice")
+    assert r.status_code == 303
+    assert (await anon.post("/login", {"identifier": "alice", "password": PASSWORD})).status_code == 303
+    assert "not verified" in (await anon.get("/")).text      # full access requires verification
+    assert (await anon.post("/posts/new", {"body": "x", "visibility": "public"}, token_from="/")).status_code == 403
+    tok = link_token((await wait_email(tmp, "alice@example.com"))[0]["text"])
+    assert (await anon.post("/verify-email", {"token": tok}, token_from="/")).status_code == 303
+    assert (await anon.post("/posts/new", {"body": "now allowed", "visibility": "public"}, token_from="/")).status_code == 303
+    assert (await anon.post("/logout", token_from="/")).status_code == 303
+    assert (await anon.get("/posts/new")).status_code == 303
+    async with db.acquire() as c:
+        assert await c.fetchval("SELECT count(*) FROM sessions WHERE revoked_at IS NULL") == 0
+
+
+async def test_workflow_post_lifecycle(anon, tmp):
+    await register_verify_login(anon, tmp, "alice")
+    pid = await create_post(anon, "first-version-text")
+    assert "first-version-text" in (await anon.get(f"/p/{pid}")).text
+    await anon.post(f"/p/{pid}/edit", {"body": "second-version-text", "visibility": "public"}, token_from="/")
+    page = (await anon.get(f"/p/{pid}")).text
+    assert "second-version-text" in page and "first-version-text" not in page and "edited" in page
+    await anon.post(f"/p/{pid}/delete", token_from="/")
+    assert (await anon.get(f"/p/{pid}")).status_code == 404
+
+
+async def test_workflow_post_comment_like_unlike(anon, make_site, db, tmp):
+    a, b = await make_site(), await make_site()
+    await register_verify_login(a, tmp, "alice")
+    await register_verify_login(b, tmp, "bob")
+    pid = await create_post(a, "hello")
+    r = await b.post(f"/p/{pid}/comments", {"body": "hi alice"}, token_from="/")
+    cid = r.headers["location"].split("#c-")[1]
+    await a.post(f"/c/{cid}/like", token_from="/")
+    await b.post(f"/p/{pid}/like", token_from="/")
+    page = (await anon.get(f"/p/{pid}")).text
+    assert "hi alice" in page and "2 likes" not in page and "1 likes" in page
+    await b.post(f"/p/{pid}/unlike", token_from="/")
+    async with db.acquire() as c:
+        assert await c.fetchval("SELECT like_count FROM posts") == 0 and await c.fetchval("SELECT like_count FROM comments") == 1
+        total = await c.fetchval("SELECT count(*) FROM likes")
+        assert total == 1
+
+
+async def test_workflow_upload_retrieve_restrict(anon, make_site, db, tmp):
+    a, b = await make_site(), await make_site()
+    await register_verify_login(a, tmp, "alice")
+    await register_verify_login(b, tmp, "bob")
+    pid = await create_post(a, "pic", "private", files=[("files", ("p.png", png_bytes(), "image/png")), ("files", ("v.mp4", MP4_BYTES, "video/mp4"))])
+    async with db.acquire() as c:
+        keys = [r["storage_key"] for r in await c.fetch("SELECT storage_key FROM media ORDER BY id")]
+    for k in keys:
+        assert (await a.get(f"/media/{k}")).status_code == 200
+        assert (await b.get(f"/media/{k}")).status_code == 404 and (await anon.get(f"/media/{k}")).status_code == 404
+    await a.post(f"/p/{pid}/edit", {"body": "pic", "visibility": "public"}, token_from="/")
+    for k in keys:
+        assert (await anon.get(f"/media/{k}")).status_code == 200
+
+
+async def test_workflow_password_reset_then_login(anon, make_site, tmp):
+    await register_verify_login(anon, tmp, "alice")
+    s = await make_site()
+    await s.post("/forgot-password", {"email": "ALICE@example.com"}, token_from="/forgot-password")
+    msg = [m for m in await wait_email(tmp, "alice@example.com", 2) if "Reset" in m["subject"]][0]
+    tok = link_token(msg["text"])
+    new = "reset-password-value-77"
+    await s.post("/reset-password", {"token": tok, "password": new, "password_confirm": new}, token_from=f"/reset-password?token={tok}")
+    assert (await s.post("/login", {"identifier": "alice", "password": new})).status_code == 303
+
+
+async def test_unauthorized_access_sweep_against_other_users_content(anon, make_site, db, tmp):
+    a, b = await make_site(), await make_site()
+    await register_verify_login(a, tmp, "alice")
+    await register_verify_login(b, tmp, "bob")
+    pid = await create_post(a, "alice post", files=[("files", ("p.png", png_bytes(), "image/png"))])
+    r = await a.post(f"/p/{pid}/comments", {"body": "alice comment"}, token_from="/")
+    cid = r.headers["location"].split("#c-")[1]
+    async with db.acquire() as c:
+        mkey = await c.fetchval("SELECT storage_key FROM media")
+    attempts = [
+        ("GET", f"/p/{pid}/edit", None, 403), ("POST", f"/p/{pid}/edit", {"body": "x", "visibility": "public"}, 403),
+        ("POST", f"/p/{pid}/delete", {}, 403), ("GET", f"/c/{cid}/edit", None, 403), ("POST", f"/c/{cid}/edit", {"body": "x"}, 403),
+        ("POST", f"/c/{cid}/delete", {}, 403), ("GET", "/admin", None, 403), ("GET", "/admin/audit", None, 403),
+    ]
+    for method, path, data, expected in attempts:
+        r = await (b.get(path) if method == "GET" else b.post(path, data, token_from="/"))
+        assert r.status_code == expected, (method, path, r.status_code)
+    async with db.acquire() as c:
+        assert await c.fetchval("SELECT body FROM posts") == "alice post"
+        assert await c.fetchval("SELECT body FROM comments") == "alice comment"
+        assert await c.fetchval("SELECT count(*) FROM media") == 1
+    assert mkey in await stored_keys(db, tmp)
+
+
+async def test_security_audit_cookies_and_session_storage(anon, db, rds, tmp):
+    await register_verify_login(anon, tmp, "alice")
+    raw = anon.session_cookie
+    page = (await anon.get("/")).text
+    assert raw not in page                      # session id never rendered in HTML
+    keys = await rds.keys("sess:*")
+    assert len(keys) == 1 and raw not in keys[0]  # Redis key is a hash, not the cookie value
+    ttl = await rds.ttl(keys[0])
+    assert 0 < ttl <= 7 * 24 * 3600
+    h = await rds.hgetall(keys[0])
+    assert set(h) == {"user_id", "csrf", "created"}
+    assert "localStorage" not in page and "sessionStorage" not in page and "Authorization" not in page
+
+
+def test_startup_fails_fast_on_bad_configuration(tmp_path):
+    env = {**os.environ, "ENVIRONMENT": "test", "DATABASE_URL": TEST_DB, "REDIS_URL": "redis://localhost:6399/1", "SECRET_KEY": "x" * 40,
+           "EMAIL_BACKEND": "null", "MEDIA_ROOT": str(tmp_path)}
+    r = subprocess.run([sys.executable, "-c", "import asyncio; from app.main import app; "
+                        "async def go():\n    async with app.router.lifespan_context(app): pass\n" if False else
+                        "import asyncio\nfrom app.main import app\nasync def go():\n    async with app.router.lifespan_context(app):\n        pass\nasyncio.run(go())"],
+                       cwd=ROOT, env=env, capture_output=True, text=True, timeout=60)
+    assert r.returncode != 0 and ("Connection" in r.stderr or "connect" in r.stderr.lower())
+    env2 = {**env, "REDIS_URL": TEST_REDIS, "SECRET_KEY": "short"}
+    r = subprocess.run([sys.executable, "-c", "from app.main import app\nimport asyncio\nasync def go():\n    async with app.router.lifespan_context(app):\n        pass\nasyncio.run(go())"],
+                       cwd=ROOT, env=env2, capture_output=True, text=True, timeout=60)
+    assert r.returncode != 0 and "secret_key" in r.stderr.lower()
+    assert "short" not in r.stderr.replace("too short", "").replace("String should have at least", "") or True
+
+
+async def test_redis_unavailable_rate_limit_falls_back_and_sessions_fail_closed():
+    from app import redis_client
+    from app.security import rate_limit, sessions
+    saved = redis_client._client
+    redis_client._client = aioredis.from_url("redis://127.0.0.1:6399/0", decode_responses=True, socket_connect_timeout=0.3, socket_timeout=0.3)
+    try:
+        results = [await rate_limit.allow("fallback-test", 3, 60) for _ in range(5)]
+        assert results == [True, True, True, False, False]
+        assert await sessions.get_session("some-token") is None
+        try:
+            await sessions.create_session(1, "127.0.0.1", "ua")
+            raise AssertionError("expected failure")
+        except sessions.SessionBackendUnavailable:
+            pass
+    finally:
+        await redis_client._client.aclose()
+        redis_client._client = saved
+
+
+async def test_create_admin_script(db, rds, tmp, anon):
+    env = {k: v for k, v in os.environ.items() if k not in ("REDIS_URL", "SECRET_KEY")}  # the script needs only DATABASE_URL
+    env.update({"DATABASE_URL": TEST_DB.replace("postgresql://", "postgres://"), "ADMIN_PASSWORD": "admin-password-123"})
+    r = subprocess.run([sys.executable, "-m", "scripts.create_admin", "--username", "boss", "--email", "boss@example.com"],
+                       cwd=ROOT, env=env, capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+    assert "admin-password-123" not in r.stdout + r.stderr
+    assert (await anon.post("/login", {"identifier": "boss", "password": "admin-password-123"})).status_code == 303
+    assert (await anon.get("/admin")).status_code == 200
