@@ -194,3 +194,57 @@ def test_preflight_passes_with_good_configuration(tmp_path):
                     "REDIS_URL": TEST_REDIS, "EMAIL_BACKEND": "null"}, tmp_path)
     assert r.returncode == 0, r.stdout + r.stderr
     assert "database: connected" in r.stdout and "redis: connected" in r.stdout and "all checks passed" in r.stdout
+
+
+def _scratch_db(name):
+    import asyncio
+    import asyncpg
+
+    async def go(sql):
+        c = await asyncpg.connect(TEST_DB)
+        try:
+            await c.execute(sql)
+        finally:
+            await c.close()
+    asyncio.run(go(f"DROP DATABASE IF EXISTS {name}"))
+    asyncio.run(go(f"CREATE DATABASE {name}"))
+    return TEST_DB.rsplit("/", 1)[0] + "/" + name, lambda: asyncio.run(go(f"DROP DATABASE IF EXISTS {name}"))
+
+
+def _scratch_exec(url, sql):
+    import asyncio
+    import asyncpg
+
+    async def go():
+        c = await asyncpg.connect(url)
+        try:
+            await c.execute(sql)
+        finally:
+            await c.close()
+    asyncio.run(go())
+
+
+def test_preflight_detects_foreign_migration_history(tmp_path):
+    url, drop = _scratch_db("postify_pf_foreign")
+    try:
+        _scratch_exec(url, "CREATE TABLE alembic_version (version_num varchar(32) NOT NULL); INSERT INTO alembic_version VALUES ('45be70434e66')")
+        env = {"ENVIRONMENT": "development", "BASE_URL": "http://localhost:8000", "SECRET_KEY": "k" * 40, "DATABASE_URL": url,
+               "REDIS_URL": TEST_REDIS, "EMAIL_BACKEND": "null"}
+        r = _preflight(env, tmp_path)
+        out = r.stdout + r.stderr
+        assert r.returncode == 1 and "45be70434e66" in out and "different project" in out
+        _scratch_exec(url, "UPDATE alembic_version SET version_num='0002'")  # one of this app's own revisions => accepted
+        assert _preflight(env, tmp_path).returncode == 0
+    finally:
+        drop()
+
+
+def test_preflight_detects_existing_foreign_tables_without_alembic(tmp_path):
+    url, drop = _scratch_db("postify_pf_tables")
+    try:
+        _scratch_exec(url, "CREATE TABLE users (id int)")
+        r = _preflight({"ENVIRONMENT": "development", "BASE_URL": "http://localhost:8000", "SECRET_KEY": "k" * 40, "DATABASE_URL": url,
+                        "REDIS_URL": TEST_REDIS, "EMAIL_BACKEND": "null"}, tmp_path)
+        assert r.returncode == 1 and "'users' table" in (r.stdout + r.stderr)
+    finally:
+        drop()
