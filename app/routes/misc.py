@@ -6,7 +6,7 @@ from .. import db, redis_client
 router = APIRouter()
 
 
-@router.get("/healthz")
+@router.head("/healthz")
 async def healthz():
     """Plain-text liveness/readiness probe: checks PostgreSQL and Redis."""
     try:
