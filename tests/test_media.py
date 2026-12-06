@@ -2,28 +2,42 @@ import io
 
 from PIL import Image
 
-from .conftest import BACKEND, MP4_BYTES, stored_bytes, stored_keys, create_post, jpeg_bytes, png_bytes, register_verify_login
+from .conftest import BACKEND, stored_bytes, stored_keys, create_post, jpeg_bytes, png_bytes, register_verify_login
 
 
-async def test_post_with_image_and_video_uploads(anon, db, tmp):
+PNG_SIG = b"\x89PNG\r\n\x1a\n"
+
+
+def _upload(fmt: str, **kw) -> bytes:
+    out = io.BytesIO()
+    frames = [Image.new("RGB", (8, 8), c) for c in ("red", "green")]
+    frames[0].save(out, format=fmt, **kw) if not kw.get("save_all") else frames[0].save(out, format=fmt, append_images=frames[1:], **kw)
+    return out.getvalue()
+
+
+def served_png() -> bytes:
+    """What the server stores for png_bytes(): every upload is re-encoded (deterministically)."""
+    from app.services.media_service import _process_image
+    return _process_image(png_bytes(), "png", 40_000_000)
+
+
+async def test_post_with_image_uploads(anon, db, tmp):
     await register_verify_login(anon, tmp, "alice")
-    files = [("files", ("pic.png", png_bytes(), "image/png")), ("files", ("clip.mp4", MP4_BYTES, "video/mp4"))]
+    files = [("files", ("pic.png", png_bytes(), "image/png")), ("files", ("pic2.jpg", jpeg_bytes(), "image/jpeg"))]
     pid = await create_post(anon, "with media", files=files)
     async with db.acquire() as c:
         rows = await c.fetch("SELECT * FROM media ORDER BY position")
-    assert [r["kind"] for r in rows] == ["image", "video"] and [r["mime_type"] for r in rows] == ["image/png", "video/mp4"]
+    assert [r["kind"] for r in rows] == ["image", "image"] and [r["mime_type"] for r in rows] == ["image/png", "image/jpeg"]
     for r in rows:
-        assert r["storage_key"] not in ("pic.png", "clip.mp4") and len(r["storage_key"].split(".")[0]) == 32
+        assert r["storage_key"] not in ("pic.png", "pic2.jpg") and len(r["storage_key"].split(".")[0]) == 32
         assert r["storage_key"] in await stored_keys(db, tmp)
         assert r["owner_id"] == 1
     page = await anon.get(f"/p/{pid}")
-    assert "<img" in page.text and "<video" in page.text
+    assert "<img" in page.text and "<video" not in page.text
     img = await anon.get(f"/media/{rows[0]['storage_key']}")
     assert img.status_code == 200 and img.headers["content-type"] == "image/png"
     assert img.headers["content-security-policy"].startswith("default-src 'none'")
     assert Image.open(io.BytesIO(img.content)).size == (32, 32)
-    vid = await anon.get(f"/media/{rows[1]['storage_key']}")
-    assert vid.status_code == 200 and vid.headers["content-type"] == "video/mp4"
 
 
 async def test_blobs_live_in_separate_table_not_in_media_metadata(anon, db, tmp):
@@ -79,14 +93,10 @@ async def test_filename_sanitised_in_db(anon, db, tmp):
 
 async def test_size_limits(anon, db, tmp):
     await register_verify_login(anon, tmp, "alice")
-    big_img = png_bytes(size=(1200, 1200))  # noise-free => small; force big via padding in a valid GIF header
-    huge = b"GIF89a" + b"\x01\x00\x01\x00\x80\x00\x00" + b"\x00" * 310_000
-    r = await anon.post("/posts/new", {"body": "x", "visibility": "public"}, files=[("files", ("a.gif", huge, "image/gif"))], token_from="/")
+    huge = PNG_SIG + b"\x00" * 310_000  # PNG signature padded past MAX_IMAGE_BYTES
+    r = await anon.post("/posts/new", {"body": "x", "visibility": "public"}, files=[("files", ("a.png", huge, "image/png"))], token_from="/")
     assert r.status_code == 413
-    bigvid = MP4_BYTES + b"\x00" * 650_000
-    r = await anon.post("/posts/new", {"body": "x", "visibility": "public"}, files=[("files", ("a.mp4", bigvid, "video/mp4"))], token_from="/")
-    assert r.status_code == 413
-    r = await anon.post("/posts/new", {"body": "x", "visibility": "public"}, files=[("files", ("a.mp4", MP4_BYTES + b"\x00" * 3_000_000, "video/mp4"))], token_from="/")
+    r = await anon.post("/posts/new", {"body": "x", "visibility": "public"}, files=[("files", ("a.png", PNG_SIG + b"\x00" * 3_000_000, "image/png"))], token_from="/")
     assert r.status_code == 413  # request-level cap
     async with db.acquire() as c:
         assert await c.fetchval("SELECT count(*) FROM posts") == 0
@@ -138,9 +148,10 @@ async def test_media_access_control_matches_post_visibility(anon, make_site, db,
 
 
 async def test_media_path_traversal_and_unknown_keys(anon):
-    for k in ("..%2f..%2fetc%2fpasswd", "....//....//etc/passwd", "%2e%2e%2fsecret", "a" * 32 + ".png", "x.png", "../app/config.py", "%00", "0" * 32 + ".php"):
+    for k in ("..%2f..%2fetc%2fpasswd", "....//....//etc/passwd", "%2e%2e%2fsecret", "a" * 32 + ".png", "x.png", "../app/config.py", "0" * 32 + ".php"):
         r = await anon.get(f"/media/{k}")
         assert r.status_code == 404, k
+    assert (await anon.get("/media/%00")).status_code == 400  # NUL is rejected before routing
 
 
 async def test_edit_post_remove_media_and_delete_removes_files(anon, db, tmp):
@@ -187,28 +198,54 @@ async def test_comment_media_and_deletion(anon, db, tmp):
     assert r.status_code == 422
 
 
-async def test_media_range_requests_for_video(anon, db, tmp):
+async def test_media_range_requests(anon, db, tmp):
     await register_verify_login(anon, tmp, "alice")
-    await create_post(anon, "clip", files=[("files", ("v.mp4", MP4_BYTES, "video/mp4"))])
+    await create_post(anon, "clip", files=[("files", ("v.png", png_bytes(), "image/png"))])
     async with db.acquire() as c:
         key = await c.fetchval("SELECT storage_key FROM media")
     full = await anon.get(f"/media/{key}")
-    assert full.status_code == 200 and full.content == MP4_BYTES and full.headers.get("accept-ranges") == "bytes"
+    assert full.status_code == 200 and full.content == served_png() and full.headers.get("accept-ranges") == "bytes"
     part = await anon.get(f"/media/{key}", headers={"Range": "bytes=4-11"})
-    assert part.status_code == 206 and part.content == MP4_BYTES[4:12]
-    assert part.headers["content-range"] == f"bytes 4-11/{len(MP4_BYTES)}"
+    assert part.status_code == 206 and part.content == served_png()[4:12]
+    assert part.headers["content-range"] == f"bytes 4-11/{len(served_png())}"
     tail = await anon.get(f"/media/{key}", headers={"Range": "bytes=-8"})
-    assert tail.status_code == 206 and tail.content == MP4_BYTES[-8:]
-    bad = await anon.get(f"/media/{key}", headers={"Range": f"bytes={len(MP4_BYTES) + 10}-"})
+    assert tail.status_code == 206 and tail.content == served_png()[-8:]
+    bad = await anon.get(f"/media/{key}", headers={"Range": f"bytes={len(served_png()) + 10}-"})
     assert bad.status_code == 416
+    assert full.headers["content-length"] == str(len(served_png())) and part.headers["content-length"] == "8"
+
+
+async def test_database_storage_streams_in_chunks(monkeypatch):
+    """Bytes are yielded slice by slice (never the whole blob at once) and the slices reassemble exactly."""
+    import contextlib
+
+    from app.storage import database as dbs
+    blob = bytes(range(256)) * 41  # 10496 bytes
+    queries = []
+
+    class FakeConn:
+        async def fetchval(self, sql, key, start, n):
+            queries.append(n)
+            return blob[start - 1:start - 1 + n]
+
+    @contextlib.asynccontextmanager
+    async def fake_connection():
+        yield FakeConn()
+
+    monkeypatch.setattr(dbs, "CHUNK", 1000)
+    monkeypatch.setattr(dbs.db, "connection", fake_connection)
+    parts = [p async for p in dbs._stream("k", 0, len(blob) - 1)]
+    assert b"".join(parts) == blob and max(map(len, parts)) == 1000 and len(parts) == 11
+    parts = [p async for p in dbs._stream("k", 1500, 3499)]
+    assert b"".join(parts) == blob[1500:3500] and queries[-2:] == [1000, 1000]
 
 
 async def test_media_bytes_roundtrip_exact(anon, db, tmp):
     await register_verify_login(anon, tmp, "alice")
-    await create_post(anon, "clip", files=[("files", ("v.mp4", MP4_BYTES, "video/mp4"))])
+    await create_post(anon, "clip", files=[("files", ("v.png", png_bytes(), "image/png"))])
     async with db.acquire() as c:
         key = await c.fetchval("SELECT storage_key FROM media")
-    assert await stored_bytes(db, tmp, key) == MP4_BYTES
+    assert await stored_bytes(db, tmp, key) == served_png()
 
 
 async def test_orphan_blob_sweeper(db, tmp):
@@ -229,3 +266,18 @@ async def test_db_blob_key_constraint(db):
             except asyncpg.CheckViolationError:
                 continue
             raise AssertionError(bad)
+
+
+async def test_only_photos_are_accepted(anon, db, tmp):
+    """Only JPEG and PNG photos: GIF, WebP and animated PNG are refused (415) and nothing is stored."""
+    await register_verify_login(anon, tmp, "alice")
+    for name, data, mime in [("a.gif", _upload("GIF"), "image/gif"), ("a.webp", _upload("WEBP"), "image/webp"),
+                             ("anim.png", _upload("PNG", save_all=True, duration=100), "image/png")]:
+        r = await anon.post("/posts/new", {"body": "x", "visibility": "public"}, files=[("files", (name, data, mime))], token_from="/")
+        assert r.status_code == 415, name
+    r = await anon.post("/settings/profile", {"display_name": "A", "bio": "", "username": "alice", "visibility": "public"},
+                        files=[("avatar", ("a.gif", _upload("GIF"), "image/gif"))], token_from="/settings")
+    assert r.status_code == 415
+    async with db.acquire() as c:
+        assert await c.fetchval("SELECT count(*) FROM posts") == 0 and await c.fetchval("SELECT count(*) FROM media") == 0
+    assert await stored_keys(db, tmp) == set()

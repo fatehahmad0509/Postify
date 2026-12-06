@@ -13,7 +13,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import PlainTextResponse, RedirectResponse, Response
 from starlette.staticfiles import StaticFiles
 
-from . import db, redis_client
+from . import db, log_redact, redis_client
 from .config import get_settings
 from .errors import AppError, FormError, RedirectTo
 from .services.email_service import build_sender
@@ -31,6 +31,7 @@ async def _cleanup_loop() -> None:
     """Periodically purge expired feed sessions and stale token/session rows (bounded work, errors only logged)."""
     from .repositories import feed as feed_repo
     from .repositories import media as media_repo
+    from .security import sessions
     while True:
         try:
             await asyncio.sleep(600)
@@ -38,7 +39,7 @@ async def _cleanup_loop() -> None:
                 n = await feed_repo.delete_expired(conn)
                 await conn.execute("DELETE FROM email_verification_tokens WHERE expires_at < now() - interval '7 days'")
                 await conn.execute("DELETE FROM password_reset_tokens WHERE expires_at < now() - interval '7 days'")
-                await conn.execute("DELETE FROM sessions WHERE expires_at < now() - interval '7 days'")
+                await sessions.purge_stale_rows(conn, get_settings().session_absolute_max_seconds)
                 await media_repo.purge_orphan_blobs(conn)
             if n:
                 log.info("purged %d expired feed sessions", n)
@@ -75,6 +76,7 @@ def _error_page(status: int, message: str) -> Response:
 
 
 def create_app() -> FastAPI:
+    log_redact.install()  # verification/reset tokens must never reach the access log
     # No OpenAPI/Swagger: they are JSON. This app only speaks HTML, redirects and plain text.
     app = FastAPI(title="Postify", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
 
@@ -83,6 +85,9 @@ def create_app() -> FastAPI:
         settings = get_settings()
         if request.method not in ("GET", "HEAD", "POST"):
             return PlainTextResponse("Method Not Allowed", status_code=405, headers={"Allow": "GET, HEAD, POST"})
+        # PostgreSQL text cannot hold NUL; a %00 in the path or query would otherwise reach a query and end as a 500.
+        if "\x00" in request.url.path or b"%00" in request.scope.get("query_string", b""):
+            return PlainTextResponse("Bad Request", status_code=400)
         if request.method == "POST":
             ctype = request.headers.get("content-type", "").lower()
             if not ctype.startswith(ALLOWED_CT):
@@ -91,7 +96,9 @@ def create_app() -> FastAPI:
             cl = request.headers.get("content-length")
             if cl is None:
                 return PlainTextResponse("Length Required", status_code=411)
-            if not cl.isdigit() or int(cl) > settings.max_request_bytes:
+            # Only multipart may carry files; urlencoded bodies are parsed fully in memory, so they get the small cap.
+            limit = settings.max_request_bytes if ctype.startswith("multipart/form-data") else settings.max_form_bytes
+            if not cl.isdigit() or int(cl) > min(limit, settings.max_request_bytes):
                 return PlainTextResponse("Payload Too Large", status_code=413)
         request_id = uuid.uuid4().hex[:12]
         request.state.request_id = request_id

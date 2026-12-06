@@ -1,0 +1,27 @@
+# Secrets and local state never go into the image
+.env
+.env.*
+!.env.example
+outbox/
+media_store/
+
+# Python / tooling
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# VCS / editor / docker
+.git/
+.gitignore
+.idea/
+.vscode/
+.claude/
+Dockerfile
+docker-compose*.yml
+.dockerignore

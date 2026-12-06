@@ -35,7 +35,8 @@ class SMTPSender:
 
     async def send(self, msg: Email) -> None:
         m = MimeMessage()
-        m["From"] = f"{self.s.email_from_name} <{self.s.smtp_username}>"
+        # The SMTP login is often not an address (SendGrid "apikey", SES IAM keys): prefer the configured sender.
+        m["From"] = f"{self.s.email_from_name} <{self.s.email_from_address or self.s.smtp_username}>"
         m["To"] = msg.to
         m["Subject"] = msg.subject
         m.set_content(msg.text)
@@ -119,6 +120,13 @@ def reset_email(s: Settings, to: str, username: str, token: str) -> Email:
     text = f"Hi {username},\n\nReset your password with this link (valid for {s.reset_token_ttl_seconds // 60} minutes, single use):\n{link}\n\nIf you did not request this, ignore this message.\n"
     html = env.get_template("email/reset.html").render(username=username, link=link, minutes=s.reset_token_ttl_seconds // 60)
     return Email(to, "Reset your Postify password", text, html)
+
+
+def email_changed_email(to: str, username: str) -> Email:
+    """Sent to the PREVIOUS address once an email change is confirmed. The new address is deliberately not shown."""
+    text = f"Hi {username},\n\nThe email address of your Postify account was just changed, so messages will no longer be sent to this address. If this was not you, contact us immediately.\n"
+    html = env.get_template("email/email_changed.html").render(username=username)
+    return Email(to, "Your Postify email address was changed", text, html)
 
 
 def password_changed_email(to: str, username: str) -> Email:

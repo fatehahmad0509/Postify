@@ -3,9 +3,10 @@ import re
 import subprocess
 import sys
 
+import pytest
 import redis.asyncio as aioredis
 
-from .conftest import (PASSWORD, stored_keys, ROOT, TEST_DB, TEST_REDIS, MP4_BYTES, create_post, link_token, make_admin, png_bytes, read_outbox,
+from .conftest import (PASSWORD, stored_keys, ROOT, TEST_DB, TEST_REDIS, create_post, link_token, make_admin, png_bytes, read_outbox,
                        register, register_verify_login, user_id, wait_email)
 
 
@@ -57,7 +58,7 @@ async def test_workflow_upload_retrieve_restrict(anon, make_site, db, tmp):
     a, b = await make_site(), await make_site()
     await register_verify_login(a, tmp, "alice")
     await register_verify_login(b, tmp, "bob")
-    pid = await create_post(a, "pic", "private", files=[("files", ("p.png", png_bytes(), "image/png")), ("files", ("v.mp4", MP4_BYTES, "video/mp4"))])
+    pid = await create_post(a, "pic", "private", files=[("files", ("p.png", png_bytes(), "image/png")), ("files", ("q.png", png_bytes(), "image/png"))])
     async with db.acquire() as c:
         keys = [r["storage_key"] for r in await c.fetch("SELECT storage_key FROM media ORDER BY id")]
     for k in keys:
@@ -113,7 +114,7 @@ async def test_security_audit_cookies_and_session_storage(anon, db, rds, tmp):
     ttl = await rds.ttl(keys[0])
     assert 0 < ttl <= 7 * 24 * 3600
     h = await rds.hgetall(keys[0])
-    assert set(h) == {"user_id", "csrf", "created"}
+    assert set(h) == {"user_id", "csrf", "created", "chk"}  # chk = last Postgres revocation check
     assert "localStorage" not in page and "sessionStorage" not in page and "Authorization" not in page
 
 
@@ -132,9 +133,15 @@ def test_startup_fails_fast_on_bad_configuration(tmp_path):
     assert "short" not in r.stderr.replace("too short", "").replace("String should have at least", "") or True
 
 
-async def test_redis_unavailable_rate_limit_falls_back_and_sessions_fail_closed():
+async def test_redis_unavailable_rate_limit_falls_back_and_sessions_fail_closed(monkeypatch):
     from app import redis_client
+    from app.config import get_settings
     from app.security import rate_limit, sessions
+    # sessions.* read settings in this process: provide them instead of depending on the caller's environment
+    for k, v in {"ENVIRONMENT": "test", "SECRET_KEY": "test-secret-key-0123456789-abcdefghijklmnop",
+                 "DATABASE_URL": TEST_DB, "REDIS_URL": TEST_REDIS}.items():
+        monkeypatch.setenv(k, v)
+    get_settings.cache_clear()
     saved = redis_client._client
     redis_client._client = aioredis.from_url("redis://127.0.0.1:6399/0", decode_responses=True, socket_connect_timeout=0.3, socket_timeout=0.3)
     try:
@@ -149,6 +156,7 @@ async def test_redis_unavailable_rate_limit_falls_back_and_sessions_fail_closed(
     finally:
         await redis_client._client.aclose()
         redis_client._client = saved
+        get_settings.cache_clear()  # monkeypatch restores the environment after the test
 
 
 async def test_create_admin_script(db, rds, tmp, anon):
@@ -160,6 +168,58 @@ async def test_create_admin_script(db, rds, tmp, anon):
     assert "admin-password-123" not in r.stdout + r.stderr
     assert (await anon.post("/login", {"identifier": "boss", "password": "admin-password-123"})).status_code == 303
     assert (await anon.get("/admin")).status_code == 200
+
+
+def _create_admin(*args, redis=False):
+    env = {k: v for k, v in os.environ.items() if k not in ("REDIS_URL", "SECRET_KEY")}
+    env.update({"DATABASE_URL": TEST_DB, "ADMIN_PASSWORD": "admin-password-123"})
+    if redis:
+        env["REDIS_URL"] = TEST_REDIS
+    return subprocess.run([sys.executable, "-m", "scripts.create_admin", *args], cwd=ROOT, env=env,
+                          capture_output=True, text=True, timeout=60)
+
+
+async def test_create_admin_refuses_squatted_username(db, rds, tmp, anon):
+    # An attacker registers the name the operator is about to use and stays logged in.
+    await register_verify_login(anon, tmp, "root")
+    r = _create_admin("--username", "root", "--email", "operator@example.com")
+    assert r.returncode == 3 and "Refused" in r.stderr
+    async with db.acquire() as c:
+        assert await c.fetchval("SELECT role FROM users WHERE username='root'") == "user"
+        assert await c.fetchval("SELECT count(*) FROM users WHERE email='operator@example.com'") == 0
+    assert (await anon.get("/admin")).status_code == 403
+    # --promote-existing still refuses when only one of username/email matches
+    r = _create_admin("--username", "root", "--email", "operator@example.com", "--promote-existing", redis=True)
+    assert r.returncode == 3
+    assert (await anon.get("/admin")).status_code == 403
+
+
+async def test_create_admin_promote_existing_needs_redis(db, rds, tmp, anon):
+    dotenv = ROOT / ".env"
+    if dotenv.exists() and "REDIS_URL" in dotenv.read_text(encoding="utf-8"):
+        pytest.skip("a local .env provides REDIS_URL (the script falls back to it)")
+    await register_verify_login(anon, tmp, "carol")
+    r = _create_admin("--username", "carol", "--email", "carol@example.com", "--promote-existing")
+    assert r.returncode == 2 and "REDIS_URL" in r.stderr
+
+
+async def test_create_admin_promote_existing_revokes_sessions(db, rds, tmp, anon, make_site):
+    await register_verify_login(anon, tmp, "carol")
+    uid = await user_id(db, "carol")
+    async with db.acquire() as c:  # a pending email-change link must not survive the promotion
+        await c.execute("INSERT INTO email_verification_tokens (user_id, token_hash, new_email, expires_at) "
+                        "VALUES ($1, 'pending-hash', 'evil@example.com', now() + interval '1 day')", uid)
+    r = _create_admin("--username", "carol", "--email", "carol@example.com", "--promote-existing", redis=True)
+    assert r.returncode == 0, r.stderr
+    assert "admin-password-123" not in r.stdout + r.stderr
+    assert (await anon.get("/admin")).status_code == 303          # the old session is gone (redirect to login)
+    assert not await rds.exists(f"usess:{uid}")
+    async with db.acquire() as c:
+        assert await c.fetchval("SELECT count(*) FROM sessions WHERE user_id=$1 AND revoked_at IS NULL", uid) == 0
+        assert await c.fetchval("SELECT count(*) FROM email_verification_tokens WHERE user_id=$1 AND used_at IS NULL", uid) == 0
+    fresh = await make_site()
+    assert (await fresh.post("/login", {"identifier": "carol", "password": "admin-password-123"})).status_code == 303
+    assert (await fresh.get("/admin")).status_code == 200
 
 
 def _preflight(env_extra, tmp_path):

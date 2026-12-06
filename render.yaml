@@ -1,6 +1,6 @@
 # Render Blueprint for Postify (free-tier friendly). Email goes through Brevo's HTTPS API because Render's free web
-# services block SMTP ports. Media is stored in PostgreSQL, so no disk is needed. Review plans/limits before applying
-# (free instances sleep when idle and have storage/retention limits; check Render's current free-tier docs).
+# services block SMTP ports. PostgreSQL is external (Neon): this blueprint creates no Render database. Media is stored
+# in PostgreSQL, so no disk is needed. Review plans/limits before applying (free instances sleep when idle).
 services:
   - type: web
     name: postify
@@ -19,9 +19,7 @@ services:
       - key: BASE_URL
         sync: false          # set to your https URL, e.g. https://postify.onrender.com (or your custom domain)
       - key: DATABASE_URL
-        fromDatabase:
-          name: postify-db
-          property: connectionString
+        sync: false          # Neon connection string (postgresql://...?sslmode=require); paste in the Render dashboard only
       - key: REDIS_URL
         fromService:
           type: keyvalue
@@ -37,15 +35,11 @@ services:
         sync: false          # paste in the Render dashboard only
       - key: STORAGE_BACKEND
         value: database
+      - key: TRUSTED_PROXY_HOPS
+        value: "1"           # Render's proxy appends the real client IP; verify once (see DEPLOY_RENDER.md)
 
   - type: keyvalue
     name: postify-redis
     plan: free
     ipAllowList: []          # internal connections only
     maxmemoryPolicy: noeviction
-
-databases:
-  - name: postify-db
-    plan: free
-    databaseName: postify
-    user: postify

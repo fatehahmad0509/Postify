@@ -306,10 +306,26 @@ async def test_change_email_flow(anon, db, tmp):
     async with db.acquire() as c:
         assert await c.fetchval("SELECT email FROM users WHERE username='alice'") == "alice@example.com"  # unchanged until confirmed
     tok = link_token((await wait_email(tmp, "new@example.com"))[0]["text"])
+    before = [m for m in read_outbox(tmp, "alice@example.com") if "email address was changed" in m["subject"]]
+    assert before == []  # requesting a change does not notify the old address; completing it does
     r = await anon.post("/verify-email", {"token": tok}, token_from="/")
     assert r.status_code == 303
     async with db.acquire() as c:
         assert await c.fetchval("SELECT email FROM users WHERE username='alice'") == "new@example.com"
+    # The previous address is told, without revealing the new one.
+    end = asyncio.get_running_loop().time() + 5
+    while not (notes := [m for m in read_outbox(tmp, "alice@example.com") if "email address was changed" in m["subject"]]):
+        assert asyncio.get_running_loop().time() < end, read_outbox(tmp)
+        await asyncio.sleep(0.1)
+    assert len(notes) == 1 and "alice" in notes[0]["text"]
+    assert "new@example.com" not in notes[0]["text"] and "new@example.com" not in notes[0]["html"]
+    assert not [m for m in read_outbox(tmp, "new@example.com") if "email address was changed" in m["subject"]]
+
+
+async def test_first_verification_does_not_send_change_notice(anon, tmp):
+    await register_verify_login(anon, tmp, "alice")
+    await asyncio.sleep(0.3)
+    assert not [m for m in read_outbox(tmp) if "email address was changed" in (m["subject"] or "")]
 
 
 async def test_change_email_to_taken_address_rejected(anon, make_site, tmp):

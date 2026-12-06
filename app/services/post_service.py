@@ -1,6 +1,8 @@
 """Posts and comments: CRUD with ownership + visibility enforcement."""
 from __future__ import annotations
 
+import re
+
 from .. import db
 from ..config import get_settings
 from ..errors import FormError, Forbidden, NotFound
@@ -15,12 +17,14 @@ from . import forms, media_service, visibility
 
 BODY_MAX = 5000
 COMMENT_MAX = 2000
+COMMENTS_PAGE = 50
+_CURSOR_RE = re.compile(r"[A-Za-z0-9_-]{1,32}")  # comment public ids (util.new_public_id)
 
 
 def post_visible(viewer: Account | None, post) -> bool:
     return visibility.can_view(
         viewer, owner_id=post["author_id"], owner_status=post["author_status"], item_visibility=post["visibility"],
-        profile_visibility=post["author_profile_visibility"], item_status=post["status"])
+        profile_visibility=post["author_profile_visibility"])
 
 
 async def load_viewable_post(conn, viewer: Account | None, public_id: str):
@@ -35,17 +39,16 @@ async def load_viewable_comment(conn, viewer: Account | None, public_id: str):
     if not c:
         raise NotFound("Comment not found")
     post = await posts_repo.get_by_id(conn, c["post_id"])
-    if not post_visible(viewer, post) or (c["status"] != "active" and not (viewer and viewer.is_admin)) \
-            or (c["author_status"] != "active" and not (viewer and viewer.is_admin)):
+    if not post_visible(viewer, post) or (c["author_status"] != "active" and not (viewer and viewer.is_admin)):
         raise NotFound("Comment not found")
     return c, post
 
 
-async def _store_all(uploads, storage: Storage, images_only: bool = False):
+async def _store_all(uploads, storage: Storage, owner_id: int, images_only: bool = False):
     stored = []
     try:
         for up in uploads:
-            stored.append(await media_service.process_and_store(up, storage, "files", images_only))
+            stored.append(await media_service.process_and_store(up, storage, "files", images_only, owner_id=owner_id))
     except BaseException:
         await media_service.cleanup(storage, stored)
         raise
@@ -62,9 +65,9 @@ async def create_post(user: Account, form, uploads, storage: Storage) -> str:
     if len(uploads) > get_settings().max_post_media:
         errors["files"] = f"At most {get_settings().max_post_media} files per post."
     if not body and not uploads:
-        errors["body"] = "Write something or attach an image or video."
+        errors["body"] = "Write something or attach an image."
     forms.raise_if(errors)
-    stored = await _store_all(uploads, storage)
+    stored = await _store_all(uploads, storage, user.id)
     public_id = new_public_id()
     try:
         async with db.transaction() as conn:
@@ -77,23 +80,38 @@ async def create_post(user: Account, form, uploads, storage: Storage) -> str:
     return public_id
 
 
-async def get_post_page(viewer: Account | None, public_id: str):
+async def _known_cursor(conn, post_id: int, cursor: str | None) -> str | None:
+    if cursor is None or not _CURSOR_RE.fullmatch(cursor) or not await comments_repo.cursor_exists(conn, post_id, cursor):
+        return None  # unknown / deleted / foreign cursor: fall back to the newest comments instead of an empty page
+    return cursor
+
+
+async def get_post_page(viewer: Account | None, public_id: str, upto: str | None = None, focus: str | None = None):
+    """Shows the newest COMMENTS_PAGE comments (oldest at the top). `upto` pages back through older ones: the page
+    ends at that comment. `focus` (used after liking/editing a comment) picks the page that contains that comment.
+    Returns (post, media, comments, media_by_comment, liked, older_cursor, upto_used)."""
     async with db.connection() as conn:
         post = await load_viewable_post(conn, viewer, public_id)
         media = await media_repo.for_post(conn, post["id"])
-        comments = await comments_repo.list_for_post(conn, post["id"], viewer.id if viewer else None)
+        upto = await _known_cursor(conn, post["id"], upto)
+        focus = await _known_cursor(conn, post["id"], focus)
+        if upto is None and focus is not None                 and await comments_repo.newer_count(conn, post["id"], focus, COMMENTS_PAGE) >= COMMENTS_PAGE:
+            upto = focus  # not on the newest page: show the older page that ends at it
+        rows = await comments_repo.list_for_post(conn, post["id"], viewer.id if viewer else None, COMMENTS_PAGE + 1, upto)
+        older_cursor = rows[COMMENTS_PAGE]["public_id"] if len(rows) > COMMENTS_PAGE else None
+        comments = list(reversed(rows[:COMMENTS_PAGE]))
         cmedia = await media_repo.for_comments(conn, [c["id"] for c in comments]) if comments else []
         liked = await likes_repo.post_liked(conn, viewer.id if viewer else None, post["id"])
     by_comment: dict[int, list] = {}
     for m in cmedia:
         by_comment.setdefault(m["comment_id"], []).append(m)
-    return post, media, comments, by_comment, liked
+    return post, media, comments, by_comment, liked, older_cursor, upto
 
 
 async def get_post_for_edit(user: Account, public_id: str):
     async with db.connection() as conn:
         post = await posts_repo.get_by_public_id(conn, public_id)
-        if not post or post["status"] != "active" or (post["author_id"] != user.id and not _hidden_ok(user, post)):
+        if not post or (post["author_id"] != user.id and not _hidden_ok(user, post)):
             raise NotFound("Post not found")
         if post["author_id"] != user.id:
             raise Forbidden("Only the author can edit this post")
@@ -117,7 +135,7 @@ async def edit_post(user: Account, public_id: str, form, storage: Storage) -> No
     removed_keys: list[str] = []
     async with db.transaction() as conn:
         post = await posts_repo.get_by_public_id(conn, public_id)
-        if not post or post["status"] != "active":
+        if not post:
             raise NotFound("Post not found")
         if post["author_id"] != user.id:
             if not post_visible(user, post):
@@ -161,9 +179,7 @@ async def create_comment(user: Account, post_public_id: str, form, uploads, stor
     forms.raise_if(errors)
     async with db.connection() as conn:
         post = await load_viewable_post(conn, user, post_public_id)
-        if post["status"] != "active":
-            raise NotFound("Post not found")
-    stored = await _store_all(uploads, storage)
+    stored = await _store_all(uploads, storage, user.id)
     cid = new_public_id()
     try:
         async with db.transaction() as conn:

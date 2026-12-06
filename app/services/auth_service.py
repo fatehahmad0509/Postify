@@ -37,21 +37,29 @@ async def register(username: str, email: str, password: str, confirm: str) -> tu
     return u["id"], token
 
 
-async def verify_email(token: str, current_user_id: int | None) -> tuple[int, bool]:
-    """Consume a verification token. Returns (user_id, same_user_logged_in)."""
+async def verify_email(token: str, current_user_id: int | None) -> tuple[int, bool, tuple[str, str] | None]:
+    """Consume a verification token. Returns (user_id, same_user_logged_in, old_address_notice).
+    old_address_notice is (old_email, username) when an email change completed: the previous address is told."""
+    notice = None
     try:
         async with db.transaction() as conn:
             row = await tokens.consume(conn, "verify", hash_token(token))
             if not row:
                 raise AppError(400, "This verification link is invalid or has expired.")
             if row["new_email"]:
+                old = await users.get_by_id(conn, row["user_id"])
                 await users.set_email_verified(conn, row["user_id"], str(row["new_email"]))
+                if str(old["email"]).lower() != str(row["new_email"]).lower():
+                    notice = (str(old["email"]), str(old["username"]))
+                # Reset links mailed to the old address must not survive the move to the new one.
+                await tokens.invalidate_user(conn, "reset", row["user_id"])
+                await tokens.invalidate_email_changes(conn, row["user_id"])
             else:
                 await users.mark_verified(conn, row["user_id"])
     except asyncpg.UniqueViolationError:
         raise AppError(409, "That email address is already in use by another account.")
     await accounts.invalidate(row["user_id"])
-    return row["user_id"], current_user_id == row["user_id"]
+    return row["user_id"], current_user_id == row["user_id"], notice
 
 
 async def peek_token(kind: str, token: str) -> bool:
@@ -92,6 +100,11 @@ async def reset_password(token: str, password: str, confirm: str) -> tuple[str, 
     errors: dict[str, str] = {}
     forms.validate_password(password, confirm, errors)
     forms.raise_if(errors)
+    # Cheap token check first: an invalid token must not cost an Argon2 hash (it would occupy one of the few hashing
+    # slots that logins share). The token is still consumed atomically below.
+    async with db.connection() as conn:
+        if not await tokens.peek(conn, "reset", hash_token(token)):
+            raise AppError(400, "This reset link is invalid or has expired.")
     pw_hash = await passwords.hash_password(password)
     async with db.transaction() as conn:
         row = await tokens.consume(conn, "reset", hash_token(token))
@@ -99,6 +112,8 @@ async def reset_password(token: str, password: str, confirm: str) -> tuple[str, 
             raise AppError(400, "This reset link is invalid or has expired.")
         await users.set_password(conn, row["user_id"], pw_hash)
         await tokens.invalidate_user(conn, "reset", row["user_id"])
+        # A pending email change may have been started by whoever had the old password.
+        await tokens.invalidate_email_changes(conn, row["user_id"])
         user = await users.get_by_id(conn, row["user_id"])
     await sessions.revoke_all_for_user(row["user_id"])
     await accounts.invalidate(row["user_id"])
@@ -116,6 +131,9 @@ async def change_password(user_id: int, current: str, new: str, confirm: str, ip
     pw_hash = await passwords.hash_password(new)
     async with db.transaction() as conn:
         await users.set_password(conn, user_id, pw_hash)
+        # Whoever knew the old password may have started an email change or a reset: cancel both.
+        await tokens.invalidate_email_changes(conn, user_id)
+        await tokens.invalidate_user(conn, "reset", user_id)
     await sessions.revoke_all_for_user(user_id)
     token = await sessions.create_session(user_id, ip, ua)  # rotated session for the current browser
     return token, str(user["email"]), str(user["username"])

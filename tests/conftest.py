@@ -53,8 +53,10 @@ def server(tmp_dirs):
         "ENVIRONMENT": "test", "DATABASE_URL": TEST_DB, "REDIS_URL": TEST_REDIS,
         "SECRET_KEY": "test-secret-key-0123456789-abcdefghijklmnop", "BASE_URL": f"http://127.0.0.1:{port}",
         "EMAIL_BACKEND": "file", "STORAGE_BACKEND": BACKEND, "EMAIL_OUTBOX_DIR": str(tmp_dirs / "outbox"), "MEDIA_ROOT": str(tmp_dirs / "media"),
-        "MAX_IMAGE_BYTES": "300000", "MAX_VIDEO_BYTES": "600000", "MAX_REQUEST_BYTES": "2000000",
-        "RL_LOGIN_IDENT": "5", "RL_REPORT": "6", "RL_WRITE": "1000",
+        "MAX_IMAGE_BYTES": "300000", "MAX_REQUEST_BYTES": "2000000",
+        "RL_LOGIN_IDENT": "5", "RL_LOGIN_IDENT_GLOBAL": "12", "RL_REPORT": "6", "RL_WRITE": "1000",
+        # Lets tests act as different client IPs via X-Forwarded-For; without the header the TCP peer is used as before.
+        "TRUSTED_PROXY_HOPS": "1",
     }
     env.pop("SMTP_PASSWORD", None)
     for cmd in (["downgrade", "base"], ["upgrade", "head"]):

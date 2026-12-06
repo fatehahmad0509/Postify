@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, BackgroundTasks, Depends
+from fastapi import APIRouter, BackgroundTasks, Depends, Query
 
 from .. import web
 from ..config import get_settings
@@ -14,7 +14,7 @@ router = APIRouter()
 
 
 @router.get("/u/{username}")
-async def profile(username: str, page: int = 0, ctx: Ctx = Depends(web.get_ctx)):
+async def profile(username: str, page: int = Query(0, ge=0, le=100_000), ctx: Ctx = Depends(web.get_ctx)):
     prof, posts, has_more, media = await profile_service.view_profile(ctx.user, username, max(page, 0))
     return web.render(ctx, "pages/profile.html", prof=prof, posts=posts, media=media, has_more=has_more, page=max(page, 0),
                       is_owner=bool(ctx.user and ctx.user.id == prof["user_id"]))
@@ -32,6 +32,9 @@ async def settings_page(ctx: Ctx = Depends(web.user_ctx)):
 
 @router.post("/settings/profile")
 async def settings_profile(ctx: Ctx = Depends(web.user_post_ctx)):
+    s = get_settings()
+    if not await rate_limit.allow(f"profile:{ctx.user.id}", s.rl_profile, s.rl_profile_window):
+        raise AppError(429, "Too many profile updates. Please wait and try again.")
     f = ctx.form
     uploads = media_service.real_uploads(f.getlist("avatar"))
     try:
@@ -45,6 +48,10 @@ async def settings_profile(ctx: Ctx = Depends(web.user_post_ctx)):
 
 @router.post("/settings/password")
 async def settings_password(background: BackgroundTasks, ctx: Ctx = Depends(web.user_post_ctx)):
+    s = get_settings()
+    # Each attempt is a guess at the current password: without a limit, a stolen session could brute-force it.
+    if not await rate_limit.allow(f"pwchange:{ctx.user.id}", s.rl_login_ident, s.rl_login_window):
+        raise AppError(429, "Too many attempts. Please wait and try again.")
     f = ctx.form
     try:
         token, email, username = await auth_service.change_password(

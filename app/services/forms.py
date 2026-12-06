@@ -7,6 +7,7 @@ from ..errors import FormError
 
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_]{3,30}$")
 EMAIL_RE = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,189}\.[^@\s.]{2,}$")
+MAX_IDENTIFIER = 254  # longest valid email (usernames are at most 30): longer login/reset identifiers cannot match
 VISIBILITIES = ("public", "members", "private")
 REPORT_CATEGORIES = ("spam", "harassment", "hate", "sexual", "violence", "illegal", "other")
 

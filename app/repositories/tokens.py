@@ -6,6 +6,8 @@ _SQL = {
         "create": "INSERT INTO email_verification_tokens (user_id, token_hash, new_email, expires_at) VALUES ($1,$2,$3,$4)",
         "consume": "UPDATE email_verification_tokens SET used_at = now() WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now() RETURNING *",
         "invalidate": "UPDATE email_verification_tokens SET used_at = now() WHERE user_id = $1 AND used_at IS NULL",
+        # only pending email *changes*; a first-time verification link stays usable
+        "invalidate_change": "UPDATE email_verification_tokens SET used_at = now() WHERE user_id = $1 AND used_at IS NULL AND new_email IS NOT NULL",
         "peek": "SELECT * FROM email_verification_tokens WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now()",
     },
     "reset": {
@@ -33,3 +35,7 @@ async def peek(conn, kind: str, token_hash: str):
 
 async def invalidate_user(conn, kind: str, user_id: int) -> None:
     await conn.execute(_SQL[kind]["invalidate"], user_id)
+
+
+async def invalidate_email_changes(conn, user_id: int) -> None:
+    await conn.execute(_SQL["verify"]["invalidate_change"], user_id)

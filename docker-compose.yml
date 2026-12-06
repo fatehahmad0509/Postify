@@ -1,0 +1,71 @@
+# Local stack: app + PostgreSQL + Redis.  Usage:
+#   copy .env.example .env   (set SECRET_KEY)
+#   docker compose up --build
+# The app is published on 127.0.0.1 only; PostgreSQL and Redis are reachable only inside the compose network.
+services:
+  app:
+    build: .
+    image: postify:local
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${APP_PORT:-8000}:8000"
+    environment:
+      ENVIRONMENT: development
+      BASE_URL: http://localhost:${APP_PORT:-8000}
+      SECRET_KEY: ${SECRET_KEY:?SECRET_KEY must be set in .env (at least 32 characters)}
+      DATABASE_URL: postgresql://postify:${POSTGRES_PASSWORD:-postify}@db:5432/postify
+      REDIS_URL: redis://redis:6379/0
+      # "file" writes outgoing emails (verification / reset links) to the "outbox" volume instead of sending them.
+      # Read them with:  docker compose exec app sh -c 'cat /app/outbox/*'
+      # (a named volume, not ./outbox: a host bind mount is root-owned on Linux and the non-root app could not write)
+      EMAIL_BACKEND: ${EMAIL_BACKEND:-file}
+      EMAIL_OUTBOX_DIR: /app/outbox
+      STORAGE_BACKEND: ${STORAGE_BACKEND:-database}
+      MEDIA_ROOT: /app/media_store
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      EMAIL_FROM_ADDRESS: ${EMAIL_FROM_ADDRESS:-}
+      BREVO_API_KEY: ${BREVO_API_KEY:-}
+    volumes:
+      - outbox:/app/outbox
+      - media:/app/media_store
+
+  db:
+    image: postgres:17-alpine   # includes the citext extension required by the migrations
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: postify
+      POSTGRES_USER: postify
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postify}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postify -d postify"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  pgdata:
+  redisdata:
+  media:
+  outbox:

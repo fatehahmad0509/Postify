@@ -116,12 +116,14 @@ async def test_report_to_moderation_workflow_removes_post_and_audits(world, db):
         p = await c.fetchrow("SELECT * FROM posts WHERE public_id=$1", w["pid"])
         rep = await c.fetchrow("SELECT * FROM reports WHERE id=1")
         audit = await c.fetch("SELECT * FROM admin_audit_logs")
-    assert p["status"] == "removed" and p["removed_reason"] == "violates rules"
+    assert p is None  # deleted for real
+    assert rep["status"] == "actioned" and rep["post_id"] is None and rep["target_excerpt"] == "offensive content"
     assert rep["status"] == "actioned" and rep["reviewed_by"] == await user_id(db, "root") and rep["reviewed_at"]
     assert len(audit) == 1 and audit[0]["action"] == "post.remove" and audit[0]["target_id"] == w["pid"] and "violates rules" in audit[0]["details"]
     anon_view = await w["carol"].get(f"/p/{w['pid']}")
-    assert anon_view.status_code == 404 and (await w["alice"].get(f"/p/{w['pid']}")).status_code == 404  # author cannot see removed content either
-    assert (await w["root"].get(f"/p/{w['pid']}")).status_code == 200  # admins can still inspect it
+    assert anon_view.status_code == 404 and (await w["alice"].get(f"/p/{w['pid']}")).status_code == 404
+    assert (await w["root"].get(f"/p/{w['pid']}")).status_code == 404  # gone for admins too
+    assert (await w["root"].get("/admin/reports/1")).status_code == 200  # report page still works without the post
     from .conftest import Site  # feed no longer lists it
     assert w["pid"] not in (await w["carol"].get("/")).text
     page = await w["root"].get("/admin/audit")
@@ -136,7 +138,7 @@ async def test_admin_remove_comment_and_requires_reason(world, db):
     assert (await w["root"].post("/admin/comments/aaaaaaaaaaaa/remove", {"reason": "x"}, token_from="/")).status_code == 404
     assert (await w["root"].post("/admin/posts/aaaaaaaaaaaa/remove", {"reason": "x"}, token_from="/")).status_code == 404
     async with db.acquire() as c:
-        assert await c.fetchval("SELECT status FROM comments WHERE public_id=$1", w["cid"]) == "removed"
+        assert await c.fetchval("SELECT count(*) FROM comments WHERE public_id=$1", w["cid"]) == 0  # deleted for real
         assert await c.fetchval("SELECT count(*) FROM admin_audit_logs") == 1
 
 
@@ -200,3 +202,38 @@ async def test_report_content_snapshot_survives_deletion(world, db):
         r = await c.fetchrow("SELECT * FROM reports")
     assert r["post_id"] is None and r["target_excerpt"] == "offensive content"
     assert (await w["root"].get("/admin/reports/1")).status_code == 200
+
+
+async def test_admin_delete_removes_post_tree_and_stored_media(world, db, tmp):
+    from .conftest import png_bytes, stored_keys
+    w = world
+    r = await w["alice"].post("/posts/new", {"body": "with image", "visibility": "public"},
+                              files=[("files", ("a.png", png_bytes(), "image/png"))], token_from="/")
+    pid = r.headers["location"].split("/p/")[1].split("?")[0]
+    await w["bob"].post(f"/p/{pid}/like", {}, token_from="/")
+    async with db.acquire() as c:
+        key = await c.fetchval("SELECT m.storage_key FROM media m JOIN posts p ON p.id = m.post_id WHERE p.public_id=$1", pid)
+    assert key in await stored_keys(db, tmp)
+    assert (await w["root"].post(f"/admin/posts/{pid}/remove", {"reason": "spam"}, token_from="/")).status_code == 303
+    async with db.acquire() as c:
+        assert await c.fetchval("SELECT count(*) FROM posts WHERE public_id=$1", pid) == 0
+        assert await c.fetchval("SELECT count(*) FROM media WHERE storage_key=$1", key) == 0
+    assert key not in await stored_keys(db, tmp)  # bytes removed from storage, not left for the sweeper
+
+
+async def test_admin_delete_comment_removes_stored_media_and_keeps_report(world, db, tmp):
+    from .conftest import png_bytes, stored_keys
+    w = world
+    r = await w["bob"].post(f"/p/{w['pid']}/comments", {"body": "pic"},
+                            files=[("files", ("a.png", png_bytes(), "image/png"))], token_from="/")
+    cid = r.headers["location"].split("#c-")[1]
+    await w["alice"].post(f"/report/comment/{cid}", {"category": "spam", "explanation": ""}, token_from="/")
+    async with db.acquire() as c:
+        key = await c.fetchval("SELECT m.storage_key FROM media m JOIN comments k ON k.id = m.comment_id WHERE k.public_id=$1", cid)
+    assert key in await stored_keys(db, tmp)
+    assert (await w["root"].post(f"/admin/comments/{cid}/remove", {"reason": "spam"}, token_from="/")).status_code == 303
+    async with db.acquire() as c:
+        assert await c.fetchval("SELECT count(*) FROM comments WHERE public_id=$1", cid) == 0
+        rep = await c.fetchrow("SELECT status, comment_id, target_excerpt FROM reports")
+    assert rep["status"] == "actioned" and rep["comment_id"] is None and rep["target_excerpt"] == "pic"
+    assert key not in await stored_keys(db, tmp)

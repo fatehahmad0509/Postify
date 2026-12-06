@@ -18,16 +18,34 @@ async def get_by_public_id(conn, public_id: str):
     return await conn.fetchrow(COMMENT_SELECT + "WHERE c.public_id = $1", public_id)
 
 
-async def list_for_post(conn, post_id: int, viewer_id: int | None, limit: int = 200):
+async def cursor_exists(conn, post_id: int, public_id: str) -> bool:
+    return await conn.fetchval("SELECT EXISTS (SELECT 1 FROM comments WHERE post_id = $1 AND public_id = $2)", post_id, public_id)
+
+
+async def newer_count(conn, post_id: int, public_id: str, cap: int) -> int:
+    """How many visible comments are newer than `public_id` (counting stops at `cap`)."""
+    return await conn.fetchval(
+        "SELECT count(*) FROM (SELECT 1 FROM comments c JOIN users u ON u.id = c.author_id "
+        "WHERE c.post_id = $1 AND u.status = 'active' AND (c.created_at, c.id) > "
+        "(SELECT k.created_at, k.id FROM comments k WHERE k.post_id = $1 AND k.public_id = $2) LIMIT $3) t",
+        post_id, public_id, cap)
+
+
+async def list_for_post(conn, post_id: int, viewer_id: int | None, limit: int, upto: str | None = None):
+    """Newest first, at most `limit` rows. `upto` (a comment public_id of this post, already checked with
+    cursor_exists) limits the page to that comment and older ones. Uses comments_post_idx (post_id, created_at, id)."""
     return await conn.fetch(
         COMMENT_SELECT.replace("SELECT c.*,", "SELECT c.*, EXISTS (SELECT 1 FROM likes l WHERE l.comment_id = c.id AND l.user_id = $2) AS liked,")
-        + "WHERE c.post_id = $1 AND c.status = 'active' AND u.status = 'active' ORDER BY c.created_at, c.id LIMIT $3",
-        post_id, viewer_id, limit)
+        + "WHERE c.post_id = $1 AND u.status = 'active' "
+        "AND ($4::text IS NULL OR (c.created_at, c.id) <= "
+        "(SELECT k.created_at, k.id FROM comments k WHERE k.post_id = $1 AND k.public_id = $4)) "
+        "ORDER BY c.created_at DESC, c.id DESC LIMIT $3",
+        post_id, viewer_id, limit, upto)
 
 
 async def update(conn, public_id: str, author_id: int, body: str):
     return await conn.fetchrow(
-        "UPDATE comments SET body=$3, updated_at=now(), edited_at=now() WHERE public_id=$1 AND author_id=$2 AND status='active' RETURNING *",
+        "UPDATE comments SET body=$3, updated_at=now(), edited_at=now() WHERE public_id=$1 AND author_id=$2 RETURNING *",
         public_id, author_id, body)
 
 
@@ -35,5 +53,6 @@ async def delete(conn, public_id: str, author_id: int):
     return await conn.fetchrow("DELETE FROM comments WHERE public_id=$1 AND author_id=$2 RETURNING id", public_id, author_id)
 
 
-async def set_removed(conn, comment_id: int, reason: str) -> None:
-    await conn.execute("UPDATE comments SET status='removed', removed_reason=$2, updated_at=now() WHERE id=$1", comment_id, reason)
+async def delete_by_id(conn, comment_id: int) -> None:
+    """Moderation: hard delete (media rows and likes cascade; reports keep their snapshot)."""
+    await conn.execute("DELETE FROM comments WHERE id=$1", comment_id)

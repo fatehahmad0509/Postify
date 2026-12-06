@@ -32,7 +32,7 @@ async def get_media(key: str, ctx: Ctx = Depends(web.get_ctx)):
             c = await comments_repo.get_by_public_id(conn, await conn.fetchval("SELECT public_id FROM comments WHERE id=$1", m["comment_id"]))
             post = await posts_repo.get_by_id(conn, c["post_id"])
             is_admin = bool(viewer and viewer.is_admin)
-            allowed = post_service.post_visible(viewer, post) and (is_admin or (c["status"] == "active" and c["author_status"] == "active"))
+            allowed = post_service.post_visible(viewer, post) and (is_admin or c["author_status"] == "active")
         else:
             prof = await profiles.get_by_user_id(conn, m["owner_id"])
             if prof and prof["avatar_media_id"] == m["id"]:

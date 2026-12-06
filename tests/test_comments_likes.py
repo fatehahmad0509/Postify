@@ -19,7 +19,7 @@ async def test_comment_crud(anon, make_site, db, tmp):
     assert "first &lt;b&gt;comment&lt;/b&gt;" in page.text and f'id="c-{cid}"' in page.text
     assert (await anon.get(f"/c/{cid}/edit")).status_code == 200
     r = await anon.post(f"/c/{cid}/edit", {"body": "edited"}, token_from="/")
-    assert r.status_code == 303 and r.headers["location"] == f"/p/{pid}#c-{cid}"
+    assert r.status_code == 303 and r.headers["location"] == f"/p/{pid}?c={cid}#c-{cid}"
     async with db.acquire() as c:
         row = await c.fetchrow("SELECT * FROM comments WHERE public_id=$1", cid)
     assert row["body"] == "edited" and row["edited_at"] is not None
@@ -114,7 +114,7 @@ async def test_comment_likes(anon, make_site, db, tmp):
     pid = await create_post(a, "post")
     cid = await _comment(a, pid)
     r = await b.post(f"/c/{cid}/like", token_from="/")
-    assert r.status_code == 303 and r.headers["location"] == f"/p/{pid}#c-{cid}"
+    assert r.status_code == 303 and r.headers["location"] == f"/p/{pid}?c={cid}#c-{cid}"
     await b.post(f"/c/{cid}/like", token_from="/")
     async with db.acquire() as c:
         assert await c.fetchval("SELECT like_count FROM comments WHERE public_id=$1", cid) == 1

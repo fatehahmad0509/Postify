@@ -7,7 +7,7 @@
 <label for="display_name">Display name</label><input id="display_name" type="text" name="display_name" value="{{ prof.display_name }}" required maxlength="50">{{ err(errors,'display_name') }}
 <label for="bio">Biography</label><textarea id="bio" name="bio" maxlength="500">{{ prof.bio }}</textarea>{{ err(errors,'bio') }}
 <label for="visibility">Profile visibility</label><select id="visibility" name="visibility">{% for v in ['public','members','private'] %}<option value="{{ v }}" {{ 'selected' if prof.visibility == v else '' }}>{{ v }}</option>{% endfor %}</select>{{ err(errors,'visibility') }}
-<label for="avatar">Profile picture</label><input id="avatar" type="file" name="avatar" accept="image/*">{{ err(errors,'avatar') }}
+<label for="avatar">Profile picture</label><input id="avatar" type="file" name="avatar" accept="image/jpeg,image/png">{{ err(errors,'avatar') }}
 <label><input type="checkbox" name="remove_avatar" value="1"> Remove current picture</label>
 <p><button type="submit">Save profile</button></p></form></div>
 <div class="card"><h2>Change password</h2>

@@ -6,15 +6,17 @@
 {% if user and user.verified %}{% set kind='p' %}{% set ident=post.public_id %}{% set count=post.like_count %}{% include "fragments/like_button.html" %}{% else %}<span class="muted">{{ post.like_count }} likes</span>{% endif %}
 {% if user and user.id == post.author_id %}<a href="/p/{{ post.public_id }}/edit">Edit</a>{% elif user and user.verified %}<a href="/report/post/{{ post.public_id }}">Report</a>{% endif %}
 <span class="muted">Share: <code>/p/{{ post.public_id }}</code></span></div></article>
-<h2>Comments</h2>
+<h2 id="comments">Comments</h2>
+{% if older_cursor %}<p><a href="/p/{{ post.public_id }}?upto={{ older_cursor }}#comments">Show older comments</a></p>{% endif %}
 {% for c in comments %}<div class="card" id="c-{{ c.public_id }}"><div><a href="/u/{{ c.author_username }}"><strong>{{ c.author_display_name }}</strong></a> <span class="muted">@{{ c.author_username }} · {{ c.created_at|dt }}{% if c.edited_at %} · edited{% endif %}</span></div>
 <p class="body">{{ c.body }}</p>{{ media_list(cmedia.get(c.id, [])) }}
 <div class="row">{% if user and user.verified %}{% set kind='c' %}{% set ident=c.public_id %}{% set count=c.like_count %}{% set liked=c.liked %}{% include "fragments/like_button.html" %}{% else %}<span class="muted">{{ c.like_count }} likes</span>{% endif %}
 {% if user and user.id == c.author_id %}<a href="/c/{{ c.public_id }}/edit">Edit</a>
 <form method="post" action="/c/{{ c.public_id }}/delete" class="inline">{{ csrf(csrf_token) }}<button class="link" type="submit">Delete</button></form>{% elif user and user.verified %}<a href="/report/comment/{{ c.public_id }}">Report</a>{% endif %}</div></div>
 {% else %}<p class="muted">No comments yet.</p>{% endfor %}
+{% if upto %}<p><a href="/p/{{ post.public_id }}#comments">Show newest comments</a></p>{% endif %}
 {% if user and user.verified %}<div class="card"><form method="post" action="/p/{{ post.public_id }}/comments" enctype="multipart/form-data">{{ csrf(csrf_token) }}
 <label for="cbody">Add a comment</label><textarea id="cbody" name="body" maxlength="2000">{{ comment_values.get('body','') }}</textarea>{{ err(errors,'body') }}
-<input type="file" name="files" accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm">{{ err(errors,'files') }}
+<input type="file" name="files" accept="image/jpeg,image/png">{{ err(errors,'files') }}
 <p><button type="submit">Comment</button></p></form></div>{% endif %}
 {% endblock %}

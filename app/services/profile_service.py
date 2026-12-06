@@ -56,7 +56,7 @@ async def update_profile(user: Account, form, avatar, remove_avatar: bool, stora
     stored = None
     try:
         if avatar is not None:
-            stored = await media_service.process_and_store(avatar, storage, "avatar", images_only=True)
+            stored = await media_service.process_and_store(avatar, storage, "avatar", images_only=True, owner_id=user.id)
         old_keys: list[str] = []
         async with db.transaction() as conn:
             if username.lower() != user.username.lower() or username != user.username:

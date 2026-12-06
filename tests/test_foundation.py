@@ -10,6 +10,28 @@ from .conftest import ROOT
 
 
 
+@pytest.mark.parametrize("hops, xff, peer, expected", [
+    (0, "203.0.113.9", "10.0.0.5", "10.0.0.5"),                       # default: header ignored entirely
+    (1, "203.0.113.9", "10.0.0.5", "203.0.113.9"),                    # Render: one appended entry
+    (1, "6.6.6.6, 203.0.113.9", "10.0.0.5", "203.0.113.9"),           # client-supplied left entry is ignored
+    (2, "6.6.6.6, 203.0.113.9, 10.1.1.1", "10.0.0.5", "203.0.113.9"),
+    (2, "203.0.113.9", "10.0.0.5", "10.0.0.5"),                       # fewer entries than hops: fall back to peer
+    (1, "not-an-ip", "10.0.0.5", "10.0.0.5"),
+    (1, None, "10.0.0.5", "10.0.0.5"),
+])
+def test_client_ip_only_trusts_configured_proxy_hops(monkeypatch, hops, xff, peer, expected):
+    from types import SimpleNamespace
+
+    from starlette.requests import Request
+
+    import app.config
+    from app.util import client_ip
+    monkeypatch.setattr(app.config, "get_settings", lambda: SimpleNamespace(trusted_proxy_hops=hops))
+    headers = [(b"x-forwarded-for", xff.encode())] if xff else []
+    req = Request({"type": "http", "method": "GET", "path": "/", "headers": headers, "client": (peer, 1234)})
+    assert client_ip(req) == expected
+
+
 async def test_healthz_plain_text(anon):
     r = await anon.get("/healthz")
     assert r.status_code == 200 and r.text == "ok"
@@ -109,7 +131,7 @@ def test_settings_validation(monkeypatch):
     with pytest.raises(ValidationError):
         Settings(**base, environment="production", email_backend="smtp", base_url="http://x.example", smtp_host="h", smtp_username="u", smtp_password="p")
     ok = Settings(**base, environment="production", email_backend="smtp", base_url="https://x.example", smtp_host="smtp.gmail.com",
-                  smtp_username="u", smtp_password="p")
+                  smtp_username="support.postify@gmail.com", smtp_password="p")
     assert ok.secure_cookies and ok.session_cookie.startswith("__Host-")
     with pytest.raises(ValidationError):
         Settings(**base, environment="production", email_backend="file", base_url="https://x.example")

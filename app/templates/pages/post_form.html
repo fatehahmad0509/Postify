@@ -4,6 +4,6 @@
 <label for="body">Text</label><textarea id="body" name="body" maxlength="5000">{{ values.get('body','') }}</textarea>{{ err(errors,'body') }}
 <label for="visibility">Visibility</label><select id="visibility" name="visibility">{% for v in ['public','members','private'] %}<option value="{{ v }}" {{ 'selected' if values.get('visibility') == v else '' }}>{{ v }}</option>{% endfor %}</select>{{ err(errors,'visibility') }}
 {% if post %}{% for m in media %}<label><input type="checkbox" name="remove_media" value="{{ m.id }}"> Remove attachment ({{ m.kind }})</label>{% endfor %}
-{% else %}<label for="files">Images / videos</label><input id="files" type="file" name="files" multiple accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm">{{ err(errors,'files') }}{% endif %}
+{% else %}<label for="files">Photos (JPEG, PNG)</label><input id="files" type="file" name="files" multiple accept="image/jpeg,image/png">{{ err(errors,'files') }}{% endif %}
 <p><button type="submit">{{ 'Save' if post else 'Publish' }}</button></p></form>
 {% if post %}<form method="post" action="/p/{{ post.public_id }}/delete">{{ csrf(csrf_token) }}<button class="danger" type="submit">Delete post</button></form>{% endif %}</div>{% endblock %}

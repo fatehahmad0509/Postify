@@ -8,6 +8,7 @@ from urllib.parse import quote
 
 from fastapi import Depends, Request
 from starlette.datastructures import FormData
+from starlette.formparsers import MultiPartParser
 from starlette.responses import HTMLResponse, RedirectResponse, Response
 
 from . import db
@@ -19,6 +20,22 @@ from .templating import NOTICES, env
 from .util import safe_next
 
 log = logging.getLogger("postify.web")
+
+# Form parser limits. Starlette's defaults (1000 files, 1000 fields, 1 MB per field) let one request keep its whole
+# body in memory: text fields are buffered, and every file part stays in RAM up to 1 MB before spilling to disk. The
+# largest real field is a 5000-character post body (<= 60,000 bytes urlencoded, all 4-byte characters); the most fields
+# a form sends is ~7 (post edit: body, visibility, csrf, one remove_media per file); the most files is a post with
+# MAX_POST_MEDIA files (plus slack so a few extra files still get the friendly "at most N files" message).
+# Logged-in users get the multipart allowance and the server has no body-read timeout, so one account can hold a
+# request's parser buffers indefinitely by withholding the last byte; with the old caps (50 x 128 KiB fields, 1 MB spool
+# per file part) that was ~16.9 MiB per stalled request (measured). With these caps it is <= ~2 MiB.
+FORM_MAX_FIELDS = 20
+FORM_MAX_PART_BYTES = 64 * 1024
+FORM_MIN_FILES = 10
+FORM_SPOOL_BYTES = 64 * 1024
+# request.form() has no parameter for this; spool_max_size is MultiPartParser's public class attribute. File parts
+# beyond it go to a temp file, and uploads are read back from there by media_service anyway.
+MultiPartParser.spool_max_size = FORM_SPOOL_BYTES
 
 
 @dataclass
@@ -64,7 +81,13 @@ async def get_ctx(request: Request) -> Ctx:
 async def post_ctx(request: Request, ctx: Ctx = Depends(get_ctx)) -> Ctx:
     """State-changing request: parse the form, then validate the CSRF token (constant-time)."""
     s = get_settings()
-    form = await request.form()
+    # Checked before the body is read: no route reachable without a session accepts uploads, so an anonymous request
+    # (or one with a dead/forged cookie) never gets the multipart allowance. The middleware guarantees a numeric length.
+    if ctx.session is None and int(request.headers.get("content-length", "0")) > s.max_form_bytes:
+        raise AppError(413, "Payload Too Large")
+    # The post edit form sends one remove_media field per attached file, so the field cap follows MAX_POST_MEDIA too.
+    form = await request.form(max_files=max(FORM_MIN_FILES, s.max_post_media + 2),
+                              max_fields=max(FORM_MAX_FIELDS, s.max_post_media + 8), max_part_size=FORM_MAX_PART_BYTES)
     submitted = form.get("csrf_token")
     submitted = submitted if isinstance(submitted, str) else None
     if ctx.session:
@@ -74,6 +97,9 @@ async def post_ctx(request: Request, ctx: Ctx = Depends(get_ctx)) -> Ctx:
         ok = csrf.valid_anon_token(cookie, s.secret_key) and csrf.tokens_match(submitted, cookie)
     if not ok:
         raise AppError(403, "Invalid or missing CSRF token. Reload the page and try again.")
+    # PostgreSQL text cannot hold NUL: reject it here instead of failing with a 500 at the first query.
+    if any(isinstance(v, str) and "\x00" in v for _k, v in form.multi_items()):
+        raise AppError(400, "The form contains invalid characters.")
     ctx.form = form
     return ctx
 
@@ -154,7 +180,9 @@ def redirect(location: str, notice: str | None = None) -> RedirectResponse:
 
 def set_session_cookie(resp: Response, token: str) -> None:
     s = get_settings()
-    resp.set_cookie(s.session_cookie, token, max_age=s.session_ttl_seconds, httponly=True, secure=s.secure_cookies,
+    # Browser lifetime = absolute cap. The idle timeout (sliding Redis TTL) and the absolute cap are enforced server-side;
+    # a shorter cookie would log out an active user after SESSION_TTL_SECONDS regardless of activity.
+    resp.set_cookie(s.session_cookie, token, max_age=s.session_absolute_max_seconds, httponly=True, secure=s.secure_cookies,
                     samesite="lax", path="/")
 
 

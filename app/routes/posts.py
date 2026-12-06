@@ -36,11 +36,15 @@ async def new_post(ctx: Ctx = Depends(web.verified_post_ctx)):
     return web.redirect(f"/p/{pid}", "post_created")
 
 
+def _render_post(ctx: Ctx, page, status: int = 200, errors=None, comment_values=None):
+    post, media, comments, cmedia, liked, older, upto = page
+    return web.render(ctx, "pages/post.html", status, post=post, media=media, comments=comments, cmedia=cmedia, liked=liked,
+                      older_cursor=older, upto=upto, errors=errors or {}, comment_values=comment_values or {})
+
+
 @router.get("/p/{public_id}")
-async def view_post(public_id: str, ctx: Ctx = Depends(web.get_ctx)):
-    post, media, comments, cmedia, liked = await post_service.get_post_page(ctx.user, public_id)
-    return web.render(ctx, "pages/post.html", post=post, media=media, comments=comments, cmedia=cmedia, liked=liked,
-                      errors={}, comment_values={})
+async def view_post(public_id: str, upto: str | None = None, c: str | None = None, ctx: Ctx = Depends(web.get_ctx)):
+    return _render_post(ctx, await post_service.get_post_page(ctx.user, public_id, upto=upto, focus=c))
 
 
 @router.get("/p/{public_id}/edit")
@@ -74,9 +78,8 @@ async def add_comment(public_id: str, ctx: Ctx = Depends(web.verified_post_ctx))
     try:
         pid, cid = await post_service.create_comment(ctx.user, public_id, f, media_service.real_uploads(f.getlist("files")), ctx.storage)
     except FormError as e:
-        post, media, comments, cmedia, liked = await post_service.get_post_page(ctx.user, public_id)
-        return web.render(ctx, "pages/post.html", e.status, post=post, media=media, comments=comments, cmedia=cmedia,
-                          liked=liked, errors=e.errors, comment_values={"body": forms.text(f, "body")})
+        return _render_post(ctx, await post_service.get_post_page(ctx.user, public_id), e.status, e.errors,
+                            {"body": forms.text(f, "body")})
     return web.redirect(f"/p/{pid}#c-{cid}")
 
 
@@ -94,7 +97,7 @@ async def edit_comment(public_id: str, ctx: Ctx = Depends(web.user_post_ctx)):
     except FormError as e:
         c, media = await post_service.get_comment_for_edit(ctx.user, public_id)
         return web.render(ctx, "pages/comment_edit.html", e.status, c=c, media=media, errors=e.errors, values={"body": forms.text(f, "body")})
-    return web.redirect(f"/p/{post_pid}#c-{public_id}")
+    return web.redirect(f"/p/{post_pid}?c={public_id}#c-{public_id}")
 
 
 @router.post("/c/{public_id}/delete")
@@ -106,7 +109,7 @@ async def delete_comment(public_id: str, ctx: Ctx = Depends(web.user_post_ctx)):
 def _like_response(ctx: Ctx, kind: str, ident: str, count: int, liked: bool, post_pid: str):
     if web.is_htmx(ctx.request):
         return web.fragment("fragments/like_button.html", kind=kind, ident=ident, count=count, liked=liked, csrf_token=ctx.csrf_token)
-    anchor = f"#c-{ident}" if kind == "c" else ""
+    anchor = f"?c={ident}#c-{ident}" if kind == "c" else ""
     return web.redirect(f"/p/{post_pid}{anchor}")
 
 

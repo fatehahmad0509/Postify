@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import re
 import secrets
 from datetime import datetime, timedelta, timezone
@@ -29,6 +30,21 @@ def hash_token(token: str) -> str:
 
 
 def client_ip(request: Request) -> str:
+    """Client address for rate limiting and logs.
+
+    With TRUSTED_PROXY_HOPS=n, the n-th X-Forwarded-For entry from the right is used: that entry was written by our
+    own outermost proxy, while anything further left was supplied by the client and is ignored.
+    """
+    from .config import get_settings
+
+    hops = get_settings().trusted_proxy_hops
+    if hops:
+        parts = [p.strip() for p in ",".join(request.headers.getlist("x-forwarded-for")).split(",") if p.strip()]
+        if len(parts) >= hops:
+            try:
+                return str(ipaddress.ip_address(parts[-hops]))
+            except ValueError:
+                pass
     return request.client.host if request.client else "unknown"
 
 

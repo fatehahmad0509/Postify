@@ -1,7 +1,7 @@
 """Homepage feed: randomized ordering snapshotted per feed session, paginated 20 at a time."""
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 
 from .. import web
 from ..config import get_settings
@@ -26,7 +26,7 @@ async def home(ctx: Ctx = Depends(web.get_ctx)):
 
 
 @router.get("/feed")
-async def feed_page(s: str = "", after: int = 0, fragment: int = 0, ctx: Ctx = Depends(web.get_ctx)):
+async def feed_page(s: str = "", after: int = Query(0, ge=0, le=2**31 - 1), fragment: int = 0, ctx: Ctx = Depends(web.get_ctx)):
     try:
         rows, media, next_after = await feed_service.page(ctx.user, s, after)
     except NotFound:
