@@ -10,19 +10,19 @@ async def create(conn, owner_id: int, key: str, filename: str, mime: str, kind: 
 
 
 async def get_by_key(conn, key: str):
-    return await conn.fetchrow("SELECT * FROM media WHERE storage_key = $1", key)
+    return await conn.fetchrow("SELECT id, owner_id, storage_key, original_filename, mime_type, kind, size_bytes, post_id, comment_id, position, created_at FROM media WHERE storage_key = $1", key)
 
 
 async def for_post(conn, post_id: int):
-    return await conn.fetch("SELECT * FROM media WHERE post_id = $1 ORDER BY position, id", post_id)
+    return await conn.fetch("SELECT id, owner_id, storage_key, original_filename, mime_type, kind, size_bytes, post_id, comment_id, position, created_at FROM media WHERE post_id = $1 ORDER BY position, id", post_id)
 
 
 async def for_posts(conn, post_ids: list[int]):
-    return await conn.fetch("SELECT * FROM media WHERE post_id = ANY($1::bigint[]) ORDER BY position, id", post_ids)
+    return await conn.fetch("SELECT id, owner_id, storage_key, original_filename, mime_type, kind, size_bytes, post_id, comment_id, position, created_at FROM media WHERE post_id = ANY($1::bigint[]) ORDER BY position, id", post_ids)
 
 
 async def for_comments(conn, comment_ids: list[int]):
-    return await conn.fetch("SELECT * FROM media WHERE comment_id = ANY($1::bigint[]) ORDER BY position, id", comment_ids)
+    return await conn.fetch("SELECT id, owner_id, storage_key, original_filename, mime_type, kind, size_bytes, post_id, comment_id, position, created_at FROM media WHERE comment_id = ANY($1::bigint[]) ORDER BY position, id", comment_ids)
 
 
 async def keys_for_post_tree(conn, post_id: int) -> list[str]:

@@ -27,7 +27,7 @@ async def get_user(conn, user_id: int):
 
 async def list_reports(conn, status: str | None, page: int):
     return await conn.fetch(
-        "SELECT r.*, ru.username::text AS reporter_username, p.public_id AS post_public_id, c.public_id AS comment_public_id, "
+        "SELECT r.id, r.reporter_id, r.target_type, r.post_id, r.comment_id, r.reported_user_id, r.target_excerpt, r.category, r.explanation, r.status, r.resolution_note, r.reviewed_by, r.reviewed_at, r.created_at, ru.username::text AS reporter_username, p.public_id AS post_public_id, c.public_id AS comment_public_id, "
         "tu.username::text AS target_username "
         "FROM reports r JOIN users ru ON ru.id = r.reporter_id LEFT JOIN posts p ON p.id = r.post_id "
         "LEFT JOIN comments c ON c.id = r.comment_id LEFT JOIN users tu ON tu.id = r.reported_user_id "
@@ -37,7 +37,7 @@ async def list_reports(conn, status: str | None, page: int):
 
 async def get_report(conn, report_id: int):
     return await conn.fetchrow(
-        "SELECT r.*, ru.username::text AS reporter_username, p.public_id AS post_public_id, p.body AS post_body, "
+        "SELECT r.id, r.reporter_id, r.target_type, r.post_id, r.comment_id, r.reported_user_id, r.target_excerpt, r.category, r.explanation, r.status, r.resolution_note, r.reviewed_by, r.reviewed_at, r.created_at, ru.username::text AS reporter_username, p.public_id AS post_public_id, p.body AS post_body, "
         "c.public_id AS comment_public_id, c.body AS comment_body, tu.username::text AS target_username, "
         "tu.status AS target_user_status, tu.id AS target_user_id, pp.public_id AS comment_post_public_id "
         "FROM reports r JOIN users ru ON ru.id = r.reporter_id LEFT JOIN posts p ON p.id = r.post_id "
@@ -64,5 +64,5 @@ async def resolve_reports_for(conn, kind: str, target_id: int, admin_id: int, no
 
 async def list_audit(conn, page: int):
     return await conn.fetch(
-        "SELECT a.*, u.username::text AS admin_username FROM admin_audit_logs a LEFT JOIN users u ON u.id = a.admin_id "
+        "SELECT a.id, a.admin_id, a.action, a.target_type, a.target_id, a.details, a.ip, a.created_at, u.username::text AS admin_username FROM admin_audit_logs a LEFT JOIN users u ON u.id = a.admin_id "
         "ORDER BY a.created_at DESC, a.id DESC LIMIT $1 OFFSET $2", PAGE + 1, page * PAGE)

@@ -37,13 +37,13 @@ async def prune_user_sessions(conn, user_id: int, keep: int) -> None:
 
 
 async def get_session(conn, feed_id):
-    return await conn.fetchrow("SELECT * FROM feed_sessions WHERE id = $1 AND expires_at > now()", feed_id)
+    return await conn.fetchrow("SELECT user_id, total FROM feed_sessions WHERE id = $1 AND expires_at > now()", feed_id)
 
 
 async def page(conn, feed_id, after: int, visibilities: list[str], limit: int):
     """Next page after position `after`. Eligibility is re-checked at read time so private posts / suspended authors never leak."""
     return await conn.fetch(
-        "SELECT fsp.position, p.*, u.username::text AS author_username, pr.display_name AS author_display_name, "
+        "SELECT fsp.position, p.id, p.public_id, p.author_id, p.body, p.visibility, p.like_count, p.created_at, p.updated_at, p.edited_at, u.username::text AS author_username, pr.display_name AS author_display_name, "
         "am.storage_key AS author_avatar_key "
         "FROM feed_session_posts fsp JOIN posts p ON p.id = fsp.post_id JOIN users u ON u.id = p.author_id "
         "JOIN user_profiles pr ON pr.user_id = u.id LEFT JOIN media am ON am.id = pr.avatar_media_id "

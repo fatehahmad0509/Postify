@@ -123,7 +123,7 @@ async def reset_password(token: str, password: str, confirm: str) -> tuple[str, 
 async def change_password(user_id: int, current: str, new: str, confirm: str, ip: str, ua: str) -> tuple[str, str, str]:
     errors: dict[str, str] = {}
     async with db.connection() as conn:
-        user = await users.get_by_id(conn, user_id)
+        user = await users.get_credentials(conn, user_id)
     if not await passwords.verify_password(user["password_hash"], current):
         errors["current_password"] = "Current password is incorrect."
     forms.validate_password(new, confirm, errors, field="new_password", forbidden=(str(user["username"]),))
@@ -142,7 +142,7 @@ async def change_password(user_id: int, current: str, new: str, confirm: str, ip
 async def request_email_change(user_id: int, password: str, new_email: str) -> tuple[str, str]:
     errors: dict[str, str] = {}
     async with db.connection() as conn:
-        user = await users.get_by_id(conn, user_id)
+        user = await users.get_credentials(conn, user_id)
     if not await passwords.verify_password(user["password_hash"], password):
         errors["email_password"] = "Password is incorrect."
     forms.validate_email(new_email, errors, "new_email")

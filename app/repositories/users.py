@@ -7,19 +7,21 @@ async def create(conn, username: str, email: str, password_hash: str):
 
 
 async def get_by_id(conn, user_id: int):
-    return await conn.fetchrow("SELECT * FROM users WHERE id = $1", user_id)
+    """Account details without the password hash."""
+    return await conn.fetchrow("SELECT id, username, email, status, email_verified_at FROM users WHERE id = $1", user_id)
+
+
+async def get_credentials(conn, user_id: int):
+    """Only for re-checking the current password (password / email change)."""
+    return await conn.fetchrow("SELECT id, username, email, password_hash FROM users WHERE id = $1", user_id)
 
 
 async def get_by_login(conn, login: str):
-    return await conn.fetchrow("SELECT * FROM users WHERE username = $1 OR email = $1 LIMIT 1", login)
+    return await conn.fetchrow("SELECT id, password_hash, status FROM users WHERE username = $1 OR email = $1 LIMIT 1", login)
 
 
 async def get_by_email(conn, email: str):
-    return await conn.fetchrow("SELECT * FROM users WHERE email = $1", email)
-
-
-async def get_by_username(conn, username: str):
-    return await conn.fetchrow("SELECT * FROM users WHERE username = $1", username)
+    return await conn.fetchrow("SELECT id, username, email, status FROM users WHERE email = $1", email)
 
 
 async def mark_verified(conn, user_id: int) -> None:

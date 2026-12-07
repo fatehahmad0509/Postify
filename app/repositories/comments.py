@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 COMMENT_SELECT = (
-    "SELECT c.*, u.username::text AS author_username, u.status AS author_status, pr.display_name AS author_display_name, "
+    "SELECT c.id, c.public_id, c.post_id, c.author_id, c.body, c.like_count, c.created_at, c.updated_at, c.edited_at, u.username::text AS author_username, u.status AS author_status, pr.display_name AS author_display_name, "
     "p.public_id AS post_public_id "
     "FROM comments c JOIN users u ON u.id = c.author_id JOIN user_profiles pr ON pr.user_id = u.id "
     "JOIN posts p ON p.id = c.post_id "
@@ -35,7 +35,7 @@ async def list_for_post(conn, post_id: int, viewer_id: int | None, limit: int, u
     """Newest first, at most `limit` rows. `upto` (a comment public_id of this post, already checked with
     cursor_exists) limits the page to that comment and older ones. Uses comments_post_idx (post_id, created_at, id)."""
     return await conn.fetch(
-        COMMENT_SELECT.replace("SELECT c.*,", "SELECT c.*, EXISTS (SELECT 1 FROM likes l WHERE l.comment_id = c.id AND l.user_id = $2) AS liked,")
+        COMMENT_SELECT.replace("SELECT c.id,", "SELECT EXISTS (SELECT 1 FROM likes l WHERE l.comment_id = c.id AND l.user_id = $2) AS liked, c.id,")
         + "WHERE c.post_id = $1 AND u.status = 'active' "
         "AND ($4::text IS NULL OR (c.created_at, c.id) <= "
         "(SELECT k.created_at, k.id FROM comments k WHERE k.post_id = $1 AND k.public_id = $4)) "

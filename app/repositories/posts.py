@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 POST_SELECT = (
-    "SELECT p.*, u.username::text AS author_username, u.status AS author_status, "
+    "SELECT p.id, p.public_id, p.author_id, p.body, p.visibility, p.like_count, p.created_at, p.updated_at, p.edited_at, u.username::text AS author_username, u.status AS author_status, "
     "pr.display_name AS author_display_name, pr.visibility AS author_profile_visibility, "
     "am.storage_key AS author_avatar_key "
     "FROM posts p JOIN users u ON u.id = p.author_id JOIN user_profiles pr ON pr.user_id = u.id "
