@@ -5,7 +5,7 @@ async def create(conn, owner_id: int, key: str, filename: str, mime: str, kind: 
                  post_id: int | None = None, comment_id: int | None = None, position: int = 0):
     return await conn.fetchrow(
         "INSERT INTO media (owner_id, storage_key, original_filename, mime_type, kind, size_bytes, post_id, comment_id, position) "
-        "VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *",
+        "VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id",
         owner_id, key, filename[:100], mime, kind, size, post_id, comment_id, position)
 
 

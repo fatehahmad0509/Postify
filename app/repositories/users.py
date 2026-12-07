@@ -3,7 +3,7 @@ from __future__ import annotations
 
 async def create(conn, username: str, email: str, password_hash: str):
     return await conn.fetchrow(
-        "INSERT INTO users (username, email, password_hash) VALUES ($1, $2, $3) RETURNING *", username, email, password_hash)
+        "INSERT INTO users (username, email, password_hash) VALUES ($1, $2, $3) RETURNING id", username, email, password_hash)
 
 
 async def get_by_id(conn, user_id: int):

@@ -10,7 +10,7 @@ COMMENT_SELECT = (
 
 async def create(conn, public_id: str, post_id: int, author_id: int, body: str):
     return await conn.fetchrow(
-        "INSERT INTO comments (public_id, post_id, author_id, body) VALUES ($1,$2,$3,$4) RETURNING *",
+        "INSERT INTO comments (public_id, post_id, author_id, body) VALUES ($1,$2,$3,$4) RETURNING id",
         public_id, post_id, author_id, body)
 
 
@@ -43,9 +43,9 @@ async def list_for_post(conn, post_id: int, viewer_id: int | None, limit: int, u
         post_id, viewer_id, limit, upto)
 
 
-async def update(conn, public_id: str, author_id: int, body: str):
-    return await conn.fetchrow(
-        "UPDATE comments SET body=$3, updated_at=now(), edited_at=now() WHERE public_id=$1 AND author_id=$2 RETURNING *",
+async def update(conn, public_id: str, author_id: int, body: str) -> None:
+    await conn.execute(
+        "UPDATE comments SET body=$3, updated_at=now(), edited_at=now() WHERE public_id=$1 AND author_id=$2",
         public_id, author_id, body)
 
 

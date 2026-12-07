@@ -11,7 +11,7 @@ POST_SELECT = (
 
 async def create(conn, public_id: str, author_id: int, body: str, visibility: str):
     return await conn.fetchrow(
-        "INSERT INTO posts (public_id, author_id, body, visibility) VALUES ($1,$2,$3,$4) RETURNING *",
+        "INSERT INTO posts (public_id, author_id, body, visibility) VALUES ($1,$2,$3,$4) RETURNING id",
         public_id, author_id, body, visibility)
 
 
@@ -23,10 +23,10 @@ async def get_by_id(conn, post_id: int):
     return await conn.fetchrow(POST_SELECT + "WHERE p.id = $1", post_id)
 
 
-async def update(conn, public_id: str, author_id: int, body: str, visibility: str):
-    return await conn.fetchrow(
+async def update(conn, public_id: str, author_id: int, body: str, visibility: str) -> None:
+    await conn.execute(
         "UPDATE posts SET body=$3, visibility=$4, updated_at=now(), edited_at=now() "
-        "WHERE public_id=$1 AND author_id=$2 RETURNING *", public_id, author_id, body, visibility)
+        "WHERE public_id=$1 AND author_id=$2", public_id, author_id, body, visibility)
 
 
 async def delete(conn, public_id: str, author_id: int):
