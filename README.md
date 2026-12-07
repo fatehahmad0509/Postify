@@ -44,7 +44,7 @@ More detail: [ARCHITECTURE.md](ARCHITECTURE.md) covers the design and trade-offs
 - **Sessions:** opaque random IDs. Redis and PostgreSQL store only their SHA-256 hash. Sessions have an idle timeout and an absolute cap, are rotated on login, password change and verification, and are revoked on logout, password reset and suspension. Revocation still takes effect when Redis is unavailable.
 - **CSRF:** every POST is checked. Logged-in forms use a per-session secret; anonymous forms use a signed double-submit cookie.
 - **Passwords:** Argon2id, with timing equalisation for unknown accounts and a bounded number of concurrent hashes.
-- **Rate limits:** per IP and per user, plus login limits that count only wrong passwords per identifier and IP, so a stranger cannot lock someone out by guessing from one address.
+- **Rate limits:** per IP and per user. Login has a tight limit per identifier and IP and a looser global cap per identifier; successful logins are taken back off the counters.
 - **Authorization:** one visibility function decides who sees what. Hidden content returns 404, not 403. Ownership is checked in the service layer and again in the SQL `WHERE` clause.
 - **Uploads:** JPEG and PNG only, detected by magic bytes. Every image is decoded and re-encoded, which strips EXIF data, and decompression bombs are rejected. Files have random names and are served only through an authorised route with `nosniff` and a sandboxing CSP.
 - **Resource limits:** request bodies, form fields, parser buffers, concurrent image processing, per-user upload volume and live feed snapshots all have caps.
